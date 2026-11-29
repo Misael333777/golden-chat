@@ -1,7 +1,8 @@
 // Admin Finanzas → Cuentas por pagar → Sueldos (26/10). Liquidación mensual por jornada, copiada de la planilla firmada.
 // - Por empleado: días trabajados (Liam: por tipo de jornada) y horas extra del mes.
 // - Mercadería que se llevó y adelantos (sale plata de una cuenta): se descuentan.
-// - 29/11: la mercadería va a precio minorista; por empleado se puede pasar a mayorista (botón en la tarjeta).
+// - 29/11: la mercadería va a precio minorista; por empleado se puede pasar a mayorista (botón en la tarjeta)
+//   y en cada producto que se carga se puede elegir minorista o mayorista.
 // - 06/11: Descuentos (por un fallo, etc.): se restan del sueldo, no mueven plata. Todo va al mes que se está mirando
 //   (un adelanto del 4/11 cargado viendo octubre se descuenta de octubre).
 // - Liquidar: arma el sueldo del mes y lo deja en Deudas para pagar (con los adelantos ya descontados).
@@ -27,6 +28,7 @@ const errorDe = (r) => aviso('error', (r && r.mensaje) || 'No se pudo completar.
 // 29/11: precio al que se descuenta lo que se lleva cada empleado (minorista salvo que se elija mayorista).
 const listaDe = (e) => (e && e.lista_mercaderia === 'mayorista' ? 'mayorista' : 'minorista');
 const precioDe = (p, lista) => (p ? (lista === 'mayorista' ? p.precio_mayorista : p.precio_minorista) : null);
+const conLista = (m) => (m.lista ? ' · ' + m.lista : '');
 
 export function vistaSueldos(ctx, cont) {
   const iMes = el('input', { class: 'input', id: 'sl-mes', type: 'month', value: mesPorDefecto(), max: hoyART().slice(0, 7) });
@@ -92,7 +94,7 @@ export function vistaSueldos(ctx, cont) {
         b(listaDe(e) === 'mayorista' ? 'Pasar a minorista' : 'Pasar a mayorista', 'btn-ghost', () => cambiarLista(e), 'sl-lista-' + e.empleado_id)),
       el('p', { class: 'small', text: 'Mes: ' + resumenDias + resumenTraslado }),
       (e.lineas || []).length ? el('div', { class: 'stack small' }, e.lineas.map(l => el('div', { class: 'row' }, el('span', { text: l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario) }), el('span', { class: 'spacer' }), el('span', { text: pesos(l.importe) })))) : null,
-      (e.mercaderia || []).map(m => filaNov('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto, m.importe, m.novedad_id)),
+      (e.mercaderia || []).map(m => filaNov('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto + conLista(m), m.importe, m.novedad_id)),
       (e.adelantos || []).map(x => filaNov('Adelanto ' + ddmm(x.fecha) + ' (' + x.cuenta + ')', x.importe, x.novedad_id)),
       (e.descuentos || []).map(x => filaNov('Descuento ' + ddmm(x.fecha) + ': ' + x.motivo, x.importe, x.novedad_id)),
       el('div', { class: 'row' }, el('strong', { text: 'A pagar' }), el('span', { class: 'spacer' }), el('strong', { class: 'sl-apagar', text: pesos(t.a_pagar) })),
@@ -154,24 +156,33 @@ export function vistaSueldos(ctx, cont) {
   // 06/11: se pueden cargar varios productos de una vez (misma fecha). Cada uno se guarda como un registro aparte.
   function abrirMercaderia(e) {
     const lis = listaDe(e);
-    const prods = (datos.productos || []).filter(p => typeof precioDe(p, lis) === 'number');
-    const opciones = () => [el('option', { value: '', text: 'Elegí el producto' })].concat(prods.map(p => el('option', { value: String(p.producto_id), text: p.nombre + ' (' + pesos(precioDe(p, lis)) + (p.unidad ? ' por ' + p.unidad : '') + ')' })));
+    const prods = (datos.productos || []).filter(p => typeof p.precio_minorista === 'number' || typeof p.precio_mayorista === 'number');
+    const opciones = () => [el('option', { value: '', text: 'Elegí el producto' })].concat(prods.map(p => el('option', { value: String(p.producto_id), text: p.nombre + (p.unidad && p.unidad !== '1' ? ' (' + p.unidad + ')' : '') })));
+    const precioFila = (f) => precioDe(prods.find(x => String(x.producto_id) === f.sel.value), f.lis.value);
     const filas = [];
     const lista = el('div', { class: 'stack', id: 'sl-m-lista' });
     const total = el('p', { class: 'small', id: 'sl-m-total' });
     const calc = () => {
       let t = 0;
-      for (const f of filas) { const p = prods.find(x => String(x.producto_id) === f.sel.value); const c = leerNum(f.cant.value); if (p && c > 0) t += Math.round(precioDe(p, lis) * c * 100); }
+      for (const f of filas) {
+        const pu = precioFila(f), c = leerNum(f.cant.value);
+        f.precio.textContent = f.sel.value ? (typeof pu === 'number' ? pesos(pu) + ' c/u' : 'sin precio ' + f.lis.value) : '';
+        if (typeof pu === 'number' && c > 0) t += Math.round(pu * c * 100);
+      }
       total.textContent = t ? 'Se descuenta en total: ' + pesos(t / 100) : '';
     };
     const agregarFila = () => {
       const n = filas.length + 1;
       const f = { sel: el('select', { class: 'select', id: 'sl-m-prod-' + n, 'aria-label': 'Producto ' + n }, opciones()),
-        cant: el('input', { class: 'input input-num', id: 'sl-m-cant-' + n, type: 'text', inputmode: 'decimal', placeholder: 'Cantidad', 'aria-label': 'Cantidad ' + n }) };
+        cant: el('input', { class: 'input input-num', id: 'sl-m-cant-' + n, type: 'text', inputmode: 'decimal', placeholder: 'Cantidad', 'aria-label': 'Cantidad ' + n }),
+        // 29/11: precio de este producto (viene con el del empleado; se puede cambiar solo para este).
+        lis: el('select', { class: 'select', id: 'sl-m-lista-' + n, 'aria-label': 'Precio ' + n }, el('option', { value: 'minorista', text: 'Minorista' }), el('option', { value: 'mayorista', text: 'Mayorista' })),
+        precio: el('span', { class: 'muted small', id: 'sl-m-precio-' + n }) };
+      f.lis.value = lis;
       const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕');
-      f.nodo = el('div', { class: 'row sl-m-fila' }, f.sel, f.cant, quitar);
+      f.nodo = el('div', { class: 'row sl-m-fila' }, f.sel, f.cant, f.lis, f.precio, quitar);
       quitar.addEventListener('click', () => { if (filas.length === 1) return; filas.splice(filas.indexOf(f), 1); f.nodo.remove(); calc(); });
-      f.sel.addEventListener('change', calc); f.cant.addEventListener('input', calc);
+      f.sel.addEventListener('change', calc); f.cant.addEventListener('input', calc); f.lis.addEventListener('change', calc);
       filas.push(f); lista.appendChild(f.nodo); f.sel.focus();
     };
     const bMas = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'sl-m-mas' }, '+ Agregar otro producto');
@@ -181,7 +192,7 @@ export function vistaSueldos(ctx, cont) {
     const zona = el('div', { class: 'stack' });
     const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'sl-m-guardar' }, 'Guardar');
     const m = modal('Se llevó — ' + e.nombre, el('div', { class: 'stack' },
-      el('p', { class: 'muted small', text: 'Se descuenta del sueldo de ' + nombreMes(datos.periodo) + ' a precio ' + lis + '. Podés cargar varios productos.' }),
+      el('p', { class: 'muted small', text: 'Se descuenta del sueldo de ' + nombreMes(datos.periodo) + '. Cada producto va a precio ' + lis + ' salvo que elijas otro en ese renglón. Podés cargar varios productos.' }),
       lista, bMas,
       el('div', { class: 'form-grid' }, el('div', { class: 'field' }, el('label', { for: 'sl-m-fecha', text: 'Fecha' }), iFecha),
         el('div', { class: 'field' }, el('label', { for: 'sl-m-nota', text: 'Nota' }), iNota)),
@@ -193,9 +204,10 @@ export function vistaSueldos(ctx, cont) {
       const items = filas.map(f => ({ f, c: leerNum(f.cant.value) }));
       if (items.some(x => !x.f.sel.value)) return montar(zona, aviso('error', 'Elegí el producto en cada renglón (o quitá el que sobra).'));
       if (items.some(x => !(x.c > 0))) return montar(zona, aviso('error', 'Poné la cantidad en cada renglón.'));
+      if (items.some(x => typeof precioFila(x.f) !== 'number')) return montar(zona, aviso('error', 'Hay un producto sin ese precio: cambiá Minorista/Mayorista en ese renglón.'));
       if (!FECHA_RE.test(iFecha.value)) return montar(zona, aviso('error', 'Elegí la fecha.'));
       for (const x of items) {
-        const campos = { empleado_id: e.empleado_id, periodo: datos.periodo, fecha: iFecha.value, producto_id: Number(x.f.sel.value), cantidad: x.c };
+        const campos = { empleado_id: e.empleado_id, periodo: datos.periodo, fecha: iFecha.value, producto_id: Number(x.f.sel.value), cantidad: x.c, lista: x.f.lis.value };
         if (iNota.value.trim()) campos.nota = iNota.value.trim();
         const r = await enviar('sueldos_mercaderia', campos, zona, null);
         if (!r) { if (guardados) montar(zona, aviso('error', 'Se guardaron ' + guardados + ' y falló uno. Los que ya se guardaron se sacaron de la lista: volvé a tocar Guardar para el resto.')); return; }
@@ -353,7 +365,7 @@ function detalle(cal) {
   return el('div', { class: 'stack small', id: 'sl-detalle' },
     (cal.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))),
     fila('Total trabajado', pesos(t.bruto), true),
-    (cal.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto, '− ' + pesos(m.importe))),
+    (cal.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto + conLista(m), '− ' + pesos(m.importe))),
     (cal.descuentos || []).map(a => fila('Descuento ' + ddmm(a.fecha) + ': ' + a.motivo, '− ' + pesos(a.importe))),
     (cal.adelantos || []).map(a => fila('Adelanto ' + ddmm(a.fecha), '− ' + pesos(a.importe))),
     fila('A pagar', pesos(t.a_pagar), true));
