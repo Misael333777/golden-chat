@@ -4,7 +4,7 @@
 // Transferencia: mismo importe sale de origen y entra en destino; no es ingreso ni gasto (no cambia el resultado neto).
 import { el, montar, conBloqueo } from '../../ui.js';
 import { pesos, fmtFecha, cabecera, tabla, vacio, leer, operacion, campo, entrada, importeInput, fechaInput, textoArea, selector, numero, texto, conOpcionales,
-  resumenOp, filaDato, cuentasActivas, opcionesCuentas, CATEGORIA_TXT, TIPO, conceptoMov } from './comun.js';
+  resumenOp, filaDato, cuentasActivas, opcionesCuentas, CATEGORIA_TXT, TIPO, conceptoMov, hoyART } from './comun.js';
 
 const CATEGORIAS_GASTO = ['proveedor', 'servicio', 'alquiler', 'impuesto', 'otro'];
 
@@ -52,16 +52,20 @@ export async function nuevoCobro(ctx, persona, alTerminar) {
   const iImp = importeInput('cb-importe');
   const sCta = selector('cb-cuenta', opcionesCuentas(cuentas));
   const iObs = textoArea('cb-obs', 500);
+  // 29/11: fecha del cobro (por si se olvidaron de cargarlo): hoy o hasta 30 días atrás.
+  const iFec = fechaInput('cb-fecha');
+  iFec.min = new Date(Date.parse(hoyART() + 'T00:00:00Z') - 30 * 86400e3).toISOString().slice(0, 10);
   operacion(ctx, {
     id: 'op-cobro', titulo: 'Nuevo cobro', prev: 'previsualizar_cobro', reg: 'registrar_cobro',
-    form: el('div', { class: 'stack' }, zPersona, el('div', { class: 'form-grid two' }, campo('cb-importe', 'Importe', iImp), campo('cb-cuenta', 'Entra en la cuenta', sCta)),
+    form: el('div', { class: 'stack' }, zPersona, el('div', { class: 'form-grid two' }, campo('cb-importe', 'Importe', iImp), campo('cb-cuenta', 'Entra en la cuenta', sCta), campo('cb-fecha', 'Fecha del cobro', iFec)),
       campo('cb-obs', 'Observación (opcional)', iObs)),
     datos: () => {
       if (!elegida) return { __error: 'Elegí la persona que paga.' };
       const imp = numero(iImp.value); if (!(imp > 0)) return { __error: 'Ingresá un importe mayor a 0.' };
-      return conOpcionales({ persona_id: elegida.persona_id, importe: imp, cuenta_financiera_id: sCta.value }, { observacion: texto(iObs.value) });
+      if (!iFec.value || iFec.value > hoyART() || iFec.value < iFec.min) return { __error: 'La fecha del cobro puede ser de hoy o de hasta 30 días atrás.' };
+      return conOpcionales({ persona_id: elegida.persona_id, importe: imp, cuenta_financiera_id: sCta.value, fecha_cobro: iFec.value }, { observacion: texto(iObs.value) });
     },
-    resumen: (d) => resumenOp([filaDato('Persona', elegida && elegida.nombre), filaDato('Importe', pesos(d.importe_pago), 'importe'), filaDato('Entra en', (d.cuenta_financiera || {}).nombre),
+    resumen: (d) => resumenOp([filaDato('Persona', elegida && elegida.nombre), filaDato('Importe', pesos(d.importe_pago), 'importe'), filaDato('Entra en', (d.cuenta_financiera || {}).nombre), filaDato('Fecha del cobro', fmtFecha(d.fecha_cobro || iFec.value), 'fecha_cobro'),
       filaDato('Debe hoy', pesos(d.falta_pagar_actual), 'falta_actual'), filaDato('Debe después', pesos(d.falta_pagar_proyectado), 'falta_despues'),
       d.saldo_a_favor_proyectado > 0 ? filaDato('Saldo a favor después', pesos(d.saldo_a_favor_proyectado), 'a_favor_despues') : null], d.advertencia),
     ok: () => alTerminar ? alTerminar() : ctx.ir('#/finanzas/cobros'),
