@@ -1,6 +1,7 @@
 // Admin Finanzas → Cuentas por pagar → Sueldos (26/10). Liquidación mensual por jornada, copiada de la planilla firmada.
 // - Por empleado: días trabajados (Liam: por tipo de jornada) y horas extra del mes.
-// - Mercadería que se llevó (a precio mayorista) y adelantos (sale plata de una cuenta): se descuentan.
+// - Mercadería que se llevó y adelantos (sale plata de una cuenta): se descuentan.
+// - 29/11: la mercadería va a precio minorista; por empleado se puede pasar a mayorista (botón en la tarjeta).
 // - 06/11: Descuentos (por un fallo, etc.): se restan del sueldo, no mueven plata. Todo va al mes que se está mirando
 //   (un adelanto del 4/11 cargado viendo octubre se descuenta de octubre).
 // - Liquidar: arma el sueldo del mes y lo deja en Deudas para pagar (con los adelantos ya descontados).
@@ -23,6 +24,9 @@ const nombreMes = (p) => (MES_RE.test(p || '') ? MESES[Number(p.slice(5, 7)) - 1
 const mesPorDefecto = () => { const h = hoyART(); const [y, m, d] = h.split('-').map(Number); if (d > 10) return h.slice(0, 7); const t = new Date(Date.UTC(y, m - 2, 1)); return t.toISOString().slice(0, 7); };
 const leerNum = (v) => { const t = String(v == null ? '' : v).trim(); if (t === '') return 0; const n = Number(t.replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 const errorDe = (r) => aviso('error', (r && r.mensaje) || 'No se pudo completar.', r && r.codigo);
+// 29/11: precio al que se descuenta lo que se lleva cada empleado (minorista salvo que se elija mayorista).
+const listaDe = (e) => (e && e.lista_mercaderia === 'mayorista' ? 'mayorista' : 'minorista');
+const precioDe = (p, lista) => (p ? (lista === 'mayorista' ? p.precio_mayorista : p.precio_minorista) : null);
 
 export function vistaSueldos(ctx, cont) {
   const iMes = el('input', { class: 'input', id: 'sl-mes', type: 'month', value: mesPorDefecto(), max: hoyART().slice(0, 7) });
@@ -84,6 +88,8 @@ export function vistaSueldos(ctx, cont) {
       el('div', { class: 'card-head' }, el('h3', { text: e.nombre }), el('span', { class: 'spacer' }),
         liq ? el('span', { class: 'chip ok', text: 'Liquidado ' + ddmm(liq.fecha) }) : null),
       el('p', { class: 'muted small', text: tarifa + trasladoTxt }),
+      el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Lo que se lleva se descuenta a precio ' + listaDe(e) }), el('span', { class: 'spacer' }),
+        b(listaDe(e) === 'mayorista' ? 'Pasar a minorista' : 'Pasar a mayorista', 'btn-ghost', () => cambiarLista(e), 'sl-lista-' + e.empleado_id)),
       el('p', { class: 'small', text: 'Mes: ' + resumenDias + resumenTraslado }),
       (e.lineas || []).length ? el('div', { class: 'stack small' }, e.lineas.map(l => el('div', { class: 'row' }, el('span', { text: l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario) }), el('span', { class: 'spacer' }), el('span', { text: pesos(l.importe) })))) : null,
       (e.mercaderia || []).map(m => filaNov('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto, m.importe, m.novedad_id)),
@@ -103,6 +109,16 @@ export function vistaSueldos(ctx, cont) {
     return res.r;
   }
   const terminar = (m, r) => { m.cerrar(); toast(r.mensaje || 'Listo.'); cargar(); };
+
+  // 29/11: elegir a qué precio se descuenta lo que se lleva (desde ahora; lo ya cargado no cambia).
+  async function cambiarLista(e) {
+    const nueva = listaDe(e) === 'mayorista' ? 'minorista' : 'mayorista';
+    if (!(await confirmar('Precio de lo que se lleva', 'Desde ahora, lo que se lleve ' + e.nombre + ' se descuenta a precio ' + nueva + '. Lo que ya está cargado no cambia. ¿Confirmás?', 'Cambiar'))) return;
+    const zona = el('div');
+    const r = await enviar('sueldos_lista_mercaderia', { empleado_id: e.empleado_id, lista: nueva }, zona);
+    if (!r) return montar(avisos, zona.firstChild || aviso('error', 'No se pudo cambiar.'));
+    toast(r.mensaje || 'Listo.'); cargar();
+  }
 
   function abrirDias(e) {
     const jornadas = e.tarifa && e.tarifa.tipo === 'jornadas';
@@ -137,14 +153,15 @@ export function vistaSueldos(ctx, cont) {
 
   // 06/11: se pueden cargar varios productos de una vez (misma fecha). Cada uno se guarda como un registro aparte.
   function abrirMercaderia(e) {
-    const prods = datos.productos || [];
-    const opciones = () => [el('option', { value: '', text: 'Elegí el producto' })].concat(prods.map(p => el('option', { value: String(p.producto_id), text: p.nombre + ' (' + pesos(p.precio_mayorista) + (p.unidad ? ' por ' + p.unidad : '') + ')' })));
+    const lis = listaDe(e);
+    const prods = (datos.productos || []).filter(p => typeof precioDe(p, lis) === 'number');
+    const opciones = () => [el('option', { value: '', text: 'Elegí el producto' })].concat(prods.map(p => el('option', { value: String(p.producto_id), text: p.nombre + ' (' + pesos(precioDe(p, lis)) + (p.unidad ? ' por ' + p.unidad : '') + ')' })));
     const filas = [];
     const lista = el('div', { class: 'stack', id: 'sl-m-lista' });
     const total = el('p', { class: 'small', id: 'sl-m-total' });
     const calc = () => {
       let t = 0;
-      for (const f of filas) { const p = prods.find(x => String(x.producto_id) === f.sel.value); const c = leerNum(f.cant.value); if (p && c > 0) t += Math.round(p.precio_mayorista * c * 100); }
+      for (const f of filas) { const p = prods.find(x => String(x.producto_id) === f.sel.value); const c = leerNum(f.cant.value); if (p && c > 0) t += Math.round(precioDe(p, lis) * c * 100); }
       total.textContent = t ? 'Se descuenta en total: ' + pesos(t / 100) : '';
     };
     const agregarFila = () => {
@@ -164,7 +181,7 @@ export function vistaSueldos(ctx, cont) {
     const zona = el('div', { class: 'stack' });
     const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'sl-m-guardar' }, 'Guardar');
     const m = modal('Se llevó — ' + e.nombre, el('div', { class: 'stack' },
-      el('p', { class: 'muted small', text: 'Se descuenta del sueldo de ' + nombreMes(datos.periodo) + ' a precio mayorista. Podés cargar varios productos.' }),
+      el('p', { class: 'muted small', text: 'Se descuenta del sueldo de ' + nombreMes(datos.periodo) + ' a precio ' + lis + '. Podés cargar varios productos.' }),
       lista, bMas,
       el('div', { class: 'form-grid' }, el('div', { class: 'field' }, el('label', { for: 'sl-m-fecha', text: 'Fecha' }), iFecha),
         el('div', { class: 'field' }, el('label', { for: 'sl-m-nota', text: 'Nota' }), iNota)),
