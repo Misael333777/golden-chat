@@ -16,7 +16,9 @@ const VERSION = 1;
 // Escrituras del panel Admin Finanzas (tipo admin_finanzas). Se listan aparte para que cada panel reintente solo las suyas.
 export const ACCIONES_FINANZAS = ['registrar_cobro', 'registrar_ajuste', 'revertir_movimiento', 'registrar_extra', 'registrar_cuenta', 'registrar_estado_cuenta', 'registrar_gasto',
   'registrar_transferencia', 'registrar_deuda', 'registrar_pago_deuda', 'registrar_anular_deuda', 'tomar_revision', 'terminar_revision', 'devolver_revision',
-  'registrar_empleado', 'registrar_sueldo', 'registrar_obligacion_sueldo', 'baja_empleado', 'restaurar_empleado'];
+  'registrar_empleado', 'registrar_sueldo', 'registrar_obligacion_sueldo', 'baja_empleado', 'restaurar_empleado',
+  // 04/12: préstamos (GOLDEN - Prestamos PROD).
+  'registrar_prestamo', 'registrar_cuota_prestamo', 'registrar_anular_prestamo'];
 const ACCIONES = ['crear_persona', 'editar_persona', 'agregar_rol', 'quitar_rol', 'reactivar_rol', 'habilitar_acceso', 'deshabilitar_acceso',
   'crear_producto', 'editar_producto', 'cambiar_precios', 'activar_producto', 'desactivar_producto',
   'crear_pedido_normal', 'configurar_recurrente', 'agregar_dia', 'cambio_vigente', 'solicitar_extra', 'aprobar_extra', 'rechazar_extra', 'registrar_entrega', 'recuperar_finanzas_extra', 'modificar_extra', 'cancelar_extra',

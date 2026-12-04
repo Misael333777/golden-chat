@@ -23,7 +23,8 @@ export function vistaCobrar(ctx, cont) {
   const $ = (v) => (mostrar ? pesos(v) : '$ ••••••');
   const bOjo = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'cc-ojo', 'aria-pressed': 'false', text: '👁 Mostrar montos' });
   bOjo.addEventListener('click', () => { mostrar = !mostrar; bOjo.textContent = mostrar ? '🙈 Ocultar montos' : '👁 Mostrar montos'; bOjo.setAttribute('aria-pressed', String(mostrar)); pintar(); });
-  montar(cont, buscadorCliente(ctx), cabecera('Cuentas por cobrar', 'Saldo de cuenta corriente de clientes y repartidores con movimientos. Ordenado por mayor deuda. Abrí una persona para cobrar, ajustar o revertir.'),
+  montar(cont, buscadorCliente(ctx), cabecera('Cuentas por cobrar', 'Saldo de cuenta corriente de clientes y repartidores con movimientos. Ordenado por mayor deuda. Abrí una persona para cobrar, ajustar o revertir.',
+      el('a', { class: 'btn btn-ghost', href: '#/finanzas/cobrar/prestamos', id: 'cc-btn-prestamos' }, 'Préstamos otorgados')), // 04/12
     el('div', { class: 'ped-filtros' }, el('div', { class: 'field search-field' }, iT), sE, bOjo), cuerpo);
   let datos = null;
   const pintar = () => {

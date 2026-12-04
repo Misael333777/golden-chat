@@ -1,10 +1,11 @@
-// Admin Finanzas → Cuentas por pagar (deudas + pagos_deudas), con Sueldos integrado (empleados + empleados_sueldos).
+// Admin Finanzas → Cuentas por pagar (deudas + pagos_deudas), con Sueldos integrado (empleados + empleados_sueldos) y Préstamos recibidos (04/12, prestamos.js).
 // - Una deuda NO es gasto: el gasto se registra cuando sale el dinero (cada pago genera su movimiento en movimientos_financieros).
 // - El saldo pendiente se calcula desde los pagos registrados; nada se borra (anular solo si no tiene pagos).
 // - Sueldos: la obligación del período se carga a mano y congela el sueldo de referencia. Un adelanto es un PAGO ANTICIPADO de esa obligación
 //   (nunca una deuda nueva) y no puede superar el saldo pendiente. Un cambio de sueldo rige hacia adelante y no toca nada ya cargado.
 import { el, montar, aviso, conBloqueo } from '../../ui.js';
 import { vistaSueldos } from './sueldos.js';
+import { listaPrestamos, nuevoPrestamo, fichaPrestamo } from './prestamos.js';
 import { pesos, fmtFecha, tile, cabecera, tabla, vacio, leer, operacion, campo, entrada, importeInput, fechaInput, textoArea, selector, numero, texto, conOpcionales,
   resumenOp, filaDato, cuentasActivas, opcionesCuentas, CATEGORIA_TXT, PERIODICIDAD_TXT, hoyART } from './comun.js';
 
@@ -18,20 +19,24 @@ const sueldoTxt = (s) => s ? pesos(s.importe) + ' ' + (PERIODICIDAD_TXT[s.period
 export function vistaPagar(ctx, cont, partes) {
   if (partes[0] === 'deuda') return fichaDeuda(ctx, cont, decodeURIComponent(partes[1] || ''));
   if (partes[0] === 'empleado') return fichaEmpleado(ctx, cont, decodeURIComponent(partes[1] || ''));
+  // 04/12: préstamos que recibió Golden (la cuenta la hace GOLDEN - Prestamos PROD).
+  if (partes[0] === 'prestamo') return fichaPrestamo(ctx, cont, 'tomado', decodeURIComponent(partes[1] || ''));
   // 26/10: Sueldos = liquidación del mes (sueldos.js); la lista/fichas de empleados queda en #/finanzas/pagar/empleados.
-  const tab = partes[0] === 'sueldos' || partes[0] === 'empleados' ? 'sueldos' : 'deudas';
+  const tab = partes[0] === 'sueldos' || partes[0] === 'empleados' ? 'sueldos' : partes[0] === 'prestamos' ? 'prestamos' : 'deudas';
   const verEmpleados = partes[0] === 'empleados';
   const t = (id, txt, href) => el('a', { class: 'btn btn-sm ' + (tab === id ? 'btn-primary' : 'btn-ghost'), role: 'tab', 'aria-selected': String(tab === id), href, 'data-tab': id }, txt);
-  const tabs = el('div', { class: 'ped-tabs', role: 'tablist', 'aria-label': 'Cuentas por pagar' }, t('deudas', 'Deudas', '#/finanzas/pagar'), t('sueldos', 'Sueldos', '#/finanzas/pagar/sueldos'));
+  const tabs = el('div', { class: 'ped-tabs', role: 'tablist', 'aria-label': 'Cuentas por pagar' }, t('deudas', 'Deudas', '#/finanzas/pagar'), t('sueldos', 'Sueldos', '#/finanzas/pagar/sueldos'), t('prestamos', 'Préstamos', '#/finanzas/pagar/prestamos'));
   const boton = tab === 'deudas' ? el('button', { type: 'button', class: 'btn btn-gold', id: 'btn-nueva-deuda', onclick: () => nuevaDeuda(ctx) }, 'Nueva deuda')
+    : tab === 'prestamos' ? el('button', { type: 'button', class: 'btn btn-gold', id: 'pm-btn-nuevo', onclick: () => nuevoPrestamo(ctx, 'tomado') }, 'Nuevo préstamo')
     : el('div', { class: 'row' }, verEmpleados ? el('a', { class: 'btn btn-ghost', href: '#/finanzas/pagar/sueldos', id: 'btn-sueldos-mes' }, 'Sueldos del mes')
         : el('a', { class: 'btn btn-ghost', href: '#/finanzas/pagar/empleados', id: 'btn-fichas-empleados' }, 'Fichas de empleados'),
       el('button', { type: 'button', class: 'btn btn-gold', id: 'btn-nuevo-empleado', onclick: () => nuevoEmpleado(ctx) }, 'Nuevo empleado'));
-  const head = cabecera('Cuentas por pagar', 'Deudas con proveedores y otros, y sueldos de empleados. Se registran como gasto recién cuando se pagan.', boton);
+  const head = cabecera('Cuentas por pagar', tab === 'prestamos' ? 'Préstamos que recibió Golden. Cada cuota se paga desde una cuenta; solo el interés cuenta como gasto.' : 'Deudas con proveedores y otros, y sueldos de empleados. Se registran como gasto recién cuando se pagan.', boton);
   head.appendChild(tabs);
-  const cuerpo = el('div', { class: 'stack', id: tab === 'deudas' ? 'cp-deudas' : 'cp-sueldos', 'data-estado': 'cargando' });
+  const cuerpo = el('div', { class: 'stack', id: tab === 'deudas' ? 'cp-deudas' : tab === 'prestamos' ? 'pm-lista' : 'cp-sueldos', 'data-estado': 'cargando' });
   montar(cont, head, cuerpo);
   if (tab === 'deudas') return listaDeudas(ctx, cuerpo);
+  if (tab === 'prestamos') return listaPrestamos(ctx, cuerpo, 'tomado');
   return verEmpleados ? listaEmpleados(ctx, cuerpo) : vistaSueldos(ctx, cuerpo);
 }
 

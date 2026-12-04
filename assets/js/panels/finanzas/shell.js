@@ -9,6 +9,7 @@ import { vistaCuentas } from './cuentas.js';
 import { vistaCobros, vistaGastos, vistaTransferencias } from './dinero.js';
 import { vistaCobrar, vistaCuenta } from './cobrar.js';
 import { vistaPagar } from './pagar.js';
+import { vistaPrestamos, fichaPrestamo } from './prestamos.js';
 import { vistaExtras } from './extras.js';
 import { tarjetaInstalar } from '../../instalar.js';
 import { tarjetaNotificaciones } from '../../notificaciones.js';
@@ -55,6 +56,9 @@ export function vistaFinanzas(ctx, partes) {
   if (sec === 'cobros') return vistaCobros(ctx, contenido);
   if (sec === 'gastos') return vistaGastos(ctx, contenido);
   if (sec === 'transferencias') return vistaTransferencias(ctx, contenido);
+  // 04/12: préstamos que dio Golden (Cuentas por cobrar → Préstamos).
+  if (sec === 'cobrar' && resto[0] === 'prestamos') return vistaPrestamos(ctx, contenido, 'otorgado');
+  if (sec === 'cobrar' && resto[0] === 'prestamo') return fichaPrestamo(ctx, contenido, 'otorgado', decodeURIComponent(resto[1] || ''));
   if (sec === 'cobrar') return resto[0] ? vistaCuenta(ctx, contenido, decodeURIComponent(resto[0])) : vistaCobrar(ctx, contenido);
   if (sec === 'pagar') return vistaPagar(ctx, contenido, resto);
   if (sec === 'extras') return vistaExtras(ctx, contenido);
@@ -67,7 +71,7 @@ export function vistaFinanzas(ctx, partes) {
 // Operaciones financieras que quedaron sin confirmar (red caída, candado ocupado): se reintentan con el MISMO operacion_id.
 const ACC_TXT = { registrar_cobro: 'Cobro', registrar_ajuste: 'Ajuste', revertir_movimiento: 'Reversión', registrar_extra: 'Extra', registrar_cuenta: 'Nueva cuenta',
   registrar_estado_cuenta: 'Estado de cuenta', registrar_gasto: 'Gasto', registrar_transferencia: 'Transferencia', registrar_deuda: 'Nueva deuda', registrar_pago_deuda: 'Pago de deuda',
-  registrar_anular_deuda: 'Anular deuda', tomar_revision: 'Tomar revisión', terminar_revision: 'Terminar revisión', devolver_revision: 'Devolver revisión',
+  registrar_anular_deuda: 'Anular deuda', registrar_prestamo: 'Nuevo préstamo', registrar_cuota_prestamo: 'Cuota de préstamo', registrar_anular_prestamo: 'Anular préstamo', tomar_revision: 'Tomar revisión', terminar_revision: 'Terminar revisión', devolver_revision: 'Devolver revisión',
   registrar_empleado: 'Nuevo empleado', registrar_sueldo: 'Cambio de sueldo', registrar_obligacion_sueldo: 'Sueldo del período',
   baja_empleado: 'Baja de empleado', restaurar_empleado: 'Restaurar empleado' };
 function describir(p) {
