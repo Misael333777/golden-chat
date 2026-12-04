@@ -15,6 +15,7 @@ import { vistaConfiguracion } from './configuracion.js';
 import { tarjetaInstalar } from '../../instalar.js';
 import { tarjetaNotificaciones } from '../../notificaciones.js';
 import { tarjetaCierre } from './cierre.js';
+import { vistaStock } from './stock.js';
 
 const MENU = [
   { id: 'inicio', txt: 'Inicio', activo: true },
@@ -23,6 +24,7 @@ const MENU = [
   { id: 'catalogo', txt: 'Catálogo', activo: true },
   { id: 'pedidos', txt: 'Pedidos', activo: true },
   { id: 'produccion', txt: 'Producción', activo: true },
+  { id: 'stock', txt: 'Stock', activo: true }, // 04/12
   { id: 'pendientes', txt: 'Pendientes', activo: true },
   { id: 'historial', txt: 'Historial', activo: true },
   { id: 'reportes', txt: 'Reportes', activo: true },
@@ -36,6 +38,7 @@ const PRESENTACION = {
   catalogo: { ico: 'caja', sub: 'Productos y precios', desc: 'Productos, precios por lista y visibilidad por rol.' },
   pedidos: { ico: 'pedido', sub: 'Fecha, habituales y extras', corto: 'Pedidos', tab: true, dia: true, desc: 'Pedidos por fecha, habituales y extras.' },
   produccion: { ico: 'produccion', sub: 'Planilla del día', corto: 'Producción', tab: true, dia: true, desc: 'Planilla por fecha, líneas manuales y aclaraciones.' },
+  stock: { ico: 'caja', sub: 'Pizza lista, bandejitas…', dia: true, desc: 'Lo que hay de cada producto y lo que no cierra.' },
   pendientes: { ico: 'alerta', sub: 'Lo que requiere atención', dia: true, desc: 'Lo que necesita intervención.' },
   historial: { ico: 'reloj', sub: 'Quién hizo qué', desc: 'Quién hizo qué y cuándo.' },
   reportes: { ico: 'grafico', sub: 'Resúmenes por período', desc: 'Resúmenes por período.' },
@@ -93,6 +96,7 @@ export function vistaAdmin(ctx, partes) {
   if (sec === 'pedidos') return partes[1] === 'persona' ? vistaPersonaPedido(ctx, contenido, decodeURIComponent(partes[2] || ''), partes[3] || '') : vistaPedidos(ctx, contenido, partes[1]);
   if (sec === 'produccion') return vistaProduccion(ctx, contenido, partes[1] || '');
   if (sec === 'pendientes') return vistaPendientes(ctx, contenido);
+  if (sec === 'stock') return vistaStock(ctx, contenido, partes);
   if (sec === 'historial') return vistaHistorial(ctx, contenido);
   if (sec === 'reportes') return vistaReportes(ctx, contenido);
   if (sec === 'configuracion' && partes[1] === 'admin-finanzas') return partes[2] ? vistaFicha(ctx, contenido, SECCIONES.admin_finanzas, decodeURIComponent(partes[2])) : vistaPersonas(ctx, contenido, SECCIONES.admin_finanzas);
@@ -106,7 +110,7 @@ export function vistaAdmin(ctx, partes) {
 
 // Operaciones de escritura que quedaron SIN CONFIRMAR en esta pestaña (sobreviven al refresh).
 // "Reintentar" repite EXACTAMENTE la misma operación (mismo operacion_id y mismos campos). "Descartar" la abandona.
-const ACC_TXT = { crear_persona: 'Crear persona', editar_persona: 'Editar datos', agregar_rol: 'Agregar rol', quitar_rol: 'Quitar rol',
+const ACC_TXT = { stock_config: 'Control de stock', stock_entrada: 'Entró stock', stock_conteo: 'Conteo de stock', stock_resolver: 'Resolver pendiente de stock', crear_persona: 'Crear persona', editar_persona: 'Editar datos', agregar_rol: 'Agregar rol', quitar_rol: 'Quitar rol',
   reactivar_rol: 'Reactivar rol', habilitar_acceso: 'Habilitar acceso', deshabilitar_acceso: 'Deshabilitar acceso',
   crear_producto: 'Crear producto', editar_producto: 'Editar producto', cambiar_precios: 'Cambiar precios', activar_producto: 'Activar producto', desactivar_producto: 'Desactivar producto',
   crear_pedido_normal: 'Pedido de la fecha', configurar_recurrente: 'Configurar habitual', agregar_dia: 'Agregar día al habitual', cambio_vigente: 'Editar habitual',
