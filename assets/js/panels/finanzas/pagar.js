@@ -5,6 +5,7 @@
 //   (nunca una deuda nueva) y no puede superar el saldo pendiente. Un cambio de sueldo rige hacia adelante y no toca nada ya cargado.
 import { el, montar, aviso, conBloqueo } from '../../ui.js';
 import { vistaSueldos } from './sueldos.js';
+import { vistaSemanal } from './semanal.js';
 import { listaPrestamos, nuevoPrestamo, fichaPrestamo } from './prestamos.js';
 import { pesos, fmtFecha, tile, cabecera, tabla, vacio, leer, operacion, campo, entrada, importeInput, fechaInput, textoArea, selector, numero, texto, conOpcionales,
   resumenOp, filaDato, cuentasActivas, opcionesCuentas, CATEGORIA_TXT, PERIODICIDAD_TXT, hoyART } from './comun.js';
@@ -37,7 +38,12 @@ export function vistaPagar(ctx, cont, partes) {
   montar(cont, head, cuerpo);
   if (tab === 'deudas') return listaDeudas(ctx, cuerpo);
   if (tab === 'prestamos') return listaPrestamos(ctx, cuerpo, 'tomado');
-  return verEmpleados ? listaEmpleados(ctx, cuerpo) : vistaSueldos(ctx, cuerpo);
+  if (verEmpleados) return listaEmpleados(ctx, cuerpo);
+  // 05/12: arriba los que cobran por semana (domingo a sábado, se pagan el sábado); abajo el mes (ya sin ellos).
+  const zSem = el('div', { class: 'stack', id: 'ss-zona' }), zMes = el('div', { class: 'stack', id: 'sl-zona' });
+  montar(cuerpo, zSem, zMes);
+  vistaSemanal(ctx, zSem);
+  return vistaSueldos(ctx, zMes);
 }
 
 // ======================= DEUDAS =======================
