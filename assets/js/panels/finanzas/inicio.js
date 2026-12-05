@@ -25,17 +25,20 @@ export function vistaInicio(ctx, cont, mostrar = false) {
       atajo('gastos', 'Registrar gasto', 'Dinero que sale por un gasto.', 'Nuevo gasto', 'btn-ghost'),
       atajo('transferencias', 'Transferir', 'Mover dinero entre cuentas propias.', 'Nueva transferencia', 'btn-ghost'),
       atajo('pendientes', 'Pendientes', 'Lo que necesita revisión.', 'Ir a Pendientes', 'btn-ghost'))));
+  // 05/12 (pedido del usuario): "Cuentas por cobrar" va arriba, al lado de Ingresos. Llega de otra lectura (resumen_finanzas): se completa cuando estén las dos.
+  let porCobrar;
+  const tCobrar = () => tile('Cuentas por cobrar', porCobrar === undefined ? '…' : pesos(porCobrar), 'por_cobrar');
   leer(ctx, periodo, 'resumen_periodo', { fecha_desde: desde, fecha_hasta: hoy }, (d) => {
     const cuentas = d.cuentas || [];
     const recientes = d.movimientos_recientes || [];
     montar(periodo,
       el('div', { class: 'prd-tiles', id: 'fin-tiles' },
-        tile('Saldo disponible', pesos(d.saldo_total_disponible), 'disponible'), tile('Ingresos del mes', pesos(d.ingresos), 'ingresos'),
+        tile('Saldo disponible', pesos(d.saldo_total_disponible), 'disponible'), tile('Ingresos del mes', pesos(d.ingresos), 'ingresos'), tCobrar(),
         tile('Gastos del mes', pesos(d.gastos), 'gastos'), tile('Resultado del mes', pesos(d.resultado_neto), 'resultado_mes'),
         // 26/10 (pedido del usuario): Neto = toda la plata de las cuentas menos lo que se debe (deudas y sueldos liquidados sin pagar).
         tile('Neto (plata − deudas)', typeof d.saldo_total_disponible === 'number' && typeof d.cuentas_por_pagar === 'number' ? pesos(Math.round((d.saldo_total_disponible - d.cuentas_por_pagar) * 100) / 100) : '—', 'neto'),
         tile('Cuentas por pagar', pesos(d.cuentas_por_pagar), 'por_pagar'), tile('Revisiones pendientes', String(d.revisiones_pendientes ?? 0), 'revisiones')),
-      el('p', { class: 'muted small', text: 'Neto = saldo disponible − cuentas por pagar. Resultado del mes = ingresos − gastos del mes. Las transferencias entre cuentas no son ingreso ni gasto; los sueldos cuentan como gasto cuando se pagan.' }),
+      el('p', { class: 'muted small', text: 'Ingresos y gastos cuentan lo cargado desde el corte del 05/12 (19:35), cuando las cuentas se igualaron a la plata real. Cuentas por cobrar = lo que deben los clientes. Neto = saldo disponible − cuentas por pagar. Resultado del mes = ingresos − gastos del mes. Las transferencias entre cuentas no son ingreso ni gasto; los sueldos cuentan como gasto cuando se pagan.' }),
       el('h3', { text: 'Saldo por cuenta' }),
       !cuentas.length ? vacio('No hay cuentas financieras.') : tabla(['Cuenta', 'Estado', 'Saldo'], cuentas.map(c => ({ dataset: { cuenta: c.cuenta_id },
         celdas: [c.nombre, c.activa ? 'Activa' : 'Inactiva', pesos(c.saldo)] })), 'fin-cuentas'),
@@ -44,9 +47,12 @@ export function vistaInicio(ctx, cont, mostrar = false) {
         celdas: [conceptoMov(m), fmtFecha(m.fecha), m.tipo_label || m.tipo, [m.cuenta_origen, m.cuenta_destino].filter(Boolean).join(' → ') || '—', pesos(m.monto)] })), 'fin-recientes'));
   });
   leer(ctx, cuerpo, 'resumen_finanzas', {}, (d) => {
+    porCobrar = d.total_falta_pagar;
+    const viejo = periodo.querySelector('[data-tile="por_cobrar"]');
+    if (viejo) viejo.replaceWith(tCobrar());
     montar(cuerpo,
       el('div', { class: 'prd-tiles', id: 'fin-tiles-cc' },
-        tile('Total por cobrar', pesos(d.total_falta_pagar), 'por_cobrar'), tile('Saldo a favor de clientes', pesos(d.total_saldo_a_favor), 'a_favor'),
+        tile('Saldo a favor de clientes', pesos(d.total_saldo_a_favor), 'a_favor'),
         tile('Alertas de conciliación', String((d.inconsistencias || 0) + (d.pagos_no_conciliados || 0) + (d.extras_en_error || 0)), 'alertas')),
       // 10/11 (pedido del usuario): los extras se cobran solos; solo se avisa si alguno no se pudo cobrar (con botón para revisarlo).
 
