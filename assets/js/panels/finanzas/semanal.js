@@ -2,12 +2,11 @@
 // - La semana va de DOMINGO a SÁBADO (aunque cruce de mes) y se paga el sábado.
 // - Por semana se cargan: días trabajados y horas extra, y lo que se llevó (se descuenta a precio minorista salvo que se elija mayorista).
 // - A pagar = días × sueldo por día + horas extra × (sueldo por día / 8) − lo que se llevó.
-// - "Liquidar y pagar semana": la plata sale de la cuenta elegida (queda como gasto de sueldos) y la semana queda pagada.
-//   "Anular pago": el gasto se anula (no se borra) y la semana vuelve a quedar abierta para corregir.
+// - 06/12: como el sueldo del mes. "Liquidar semana" deja el sueldo a pagar en Cuentas por pagar y se paga desde ahí
+//   (en partes, de distintas cuentas y días). "Rehacer liquidación" la deshace si todavía no tiene pagos.
 // Estos empleados NO aparecen en "Sueldos del mes". El backend (GOLDEN - Sueldos Semanal PROD) valida y calcula todo.
 import * as ops from '../../ops.js';
 import { el, montar, aviso, modal, confirmar, conBloqueo, toast } from '../../ui.js';
-import { cuentasActivas } from './comun.js';
 
 const TIPO = 'admin_finanzas';
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -33,7 +32,7 @@ export function vistaSemanal(ctx, cont, alCargar) {
   montar(cont,
     el('div', { class: 'card stack', id: 'ss-card' },
       el('div', { class: 'card-head' }, el('h2', { text: 'Cobran por semana' })),
-      el('p', { class: 'muted small', text: 'La semana va de domingo a sábado y se paga el sábado. Cargá los días y horas extra, lo que se llevó, y tocá "Liquidar y pagar semana".' }),
+      el('p', { class: 'muted small', text: 'La semana va de domingo a sábado. Cargá los días y horas extra y lo que se llevó, y tocá "Liquidar semana": queda como sueldo a pagar (botón Pagar), igual que los del mes. Se puede pagar en partes.' }),
       el('div', { class: 'row' }, bAnt, el('span', { class: 'spacer' }), titulo, el('span', { class: 'spacer' }), bSig)),
     avisos, cuerpo);
   bAnt.addEventListener('click', () => { if (datos) { desde = sumarDias(datos.semana.desde, -7); cargar(); } });
@@ -59,7 +58,7 @@ export function vistaSemanal(ctx, cont, alCargar) {
     const sumar = agregarEmpleado();
     if (!lista.length) return montar(cuerpo, aviso('info', 'Todavía no hay empleados que cobren por semana. Elegí uno abajo.'), sumar);
     montar(cuerpo,
-      el('div', { class: 'card row', id: 'ss-resumen' }, el('span', { text: 'Falta pagar esta semana: ' }), el('span', { class: 'spacer' }), el('strong', { id: 'ss-total', text: pesos(d.total_a_pagar) })),
+      el('div', { class: 'card row', id: 'ss-resumen' }, el('span', { text: 'Falta pagar (semana): ' }), el('span', { class: 'spacer' }), el('strong', { id: 'ss-total', text: pesos(d.total_a_pagar) })),
       lista.map(tarjeta), sumar);
   }
 
@@ -82,27 +81,30 @@ export function vistaSemanal(ctx, cont, alCargar) {
   }
 
   function tarjeta(e) {
-    const pagada = e.estado === 'pagada';
+    const pagada = e.estado === 'pagada', liquidada = e.estado === 'liquidada', cerrada = pagada || liquidada;
+    const lq = e.liquidacion || {};
+    const linkPagar = (txt, cls, id) => lq.deuda_id && /^DEU-[0-9A-F]{16}$/.test(lq.deuda_id) ? el('a', { class: 'btn btn-sm ' + cls, href: '#/finanzas/pagar/deuda/' + lq.deuda_id, 'data-emp': e.empleado_id, id }, txt) : null;
     const b = (txt, cls, fn, id) => { const x = el('button', { type: 'button', class: 'btn btn-sm ' + cls, 'data-emp': e.empleado_id, id }, txt); x.addEventListener('click', fn); return x; };
     const tarifa = e.tarifa ? pesos(e.tarifa.importe) + ' por día · hora extra ' + pesos(e.tarifa.hora_extra) : 'Sin sueldo por día';
     const fila = (a, imp, quitar) => el('div', { class: 'row small' }, el('span', { text: a }), el('span', { class: 'spacer' }), el('span', { text: imp }), quitar);
-    const acciones = pagada
-      ? [b('Anular pago', 'btn-ghost', () => anularPago(e), 'ss-anular-' + e.empleado_id)]
+    const acciones = pagada ? [linkPagar('Ver pagos', 'btn-ghost', 'ss-ver-' + e.empleado_id)]
+      : liquidada ? [linkPagar('Pagar', 'btn-gold', 'ss-pagar-' + e.empleado_id), b('Rehacer liquidación', 'btn-ghost', () => abrirRehacer(e), 'ss-rehacer-' + e.empleado_id)]
       : [b('Días y horas', 'btn-primary', () => abrirDias(e), 'ss-dias-' + e.empleado_id), b('Se llevó', 'btn-ghost', () => abrirMercaderia(e), 'ss-merc-' + e.empleado_id),
-        b('Liquidar y pagar semana', 'btn-gold', () => abrirPagar(e), 'ss-pagar-' + e.empleado_id)];
+        b('Liquidar semana', 'btn-gold', () => abrirLiquidar(e), 'ss-liquidar-' + e.empleado_id)];
     return el('div', { class: 'card stack ss-emp', 'data-emp': e.empleado_id, 'data-estado': e.estado },
       el('div', { class: 'card-head' }, el('h3', { text: e.nombre }), el('span', { class: 'spacer' }),
-        pagada ? el('span', { class: 'chip ok', text: 'Pagada ' + ddmm(e.pago && e.pago.fecha) }) : el('span', { class: 'chip warn', text: 'Sin pagar' })),
+        pagada ? el('span', { class: 'chip ok', text: 'Pagada' }) : liquidada ? el('span', { class: 'chip warn', text: lq.pagado ? 'Falta pagar ' + pesos(lq.falta) : 'Liquidada · sin pagar' }) : el('span', { class: 'chip', text: 'Sin liquidar' })),
       el('p', { class: 'muted small', text: tarifa + ' · lo que se lleva va a precio ' + e.lista_mercaderia }),
       el('p', { class: 'small', text: 'Semana: ' + fnum(e.dias) + ' días · ' + fnum(e.horas_extra) + ' h extra' }),
       (e.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))),
       (e.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + m.producto + ' (' + m.lista + ')', '− ' + pesos(m.importe),
-        pagada ? null : (() => { const x = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕'); x.addEventListener('click', () => quitarMerc(e, m)); return x; })())),
-      el('div', { class: 'row' }, el('strong', { text: pagada ? 'Pagado' : 'A pagar' }), el('span', { class: 'spacer' }), el('strong', { class: 'ss-apagar', text: pesos(e.a_pagar) })),
-      pagada && e.pago ? el('p', { class: 'muted small', text: 'Salió de ' + e.pago.cuenta + ' el ' + ddmm(e.pago.fecha) + '.' }) : null,
+        cerrada ? null : (() => { const x = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕'); x.addEventListener('click', () => quitarMerc(e, m)); return x; })())),
+      el('div', { class: 'row' }, el('strong', { text: 'A pagar' }), el('span', { class: 'spacer' }), el('strong', { class: 'ss-apagar', text: pesos(e.a_pagar) })),
+      liquidada && lq.pagado ? el('p', { class: 'muted small', text: 'Pagado ' + pesos(lq.pagado) + ' · falta ' + pesos(lq.falta) + '.' }) : null,
+      liquidada && !lq.pagado ? el('p', { class: 'muted small', text: 'Liquidada: se paga con el botón Pagar (Cuentas por pagar), en una o varias veces y de las cuentas que quieras.' }) : null,
       (e.avisos || []).length ? aviso('info', e.avisos.join(' ')) : null,
       el('div', { class: 'row' }, acciones,
-        pagada ? null : el('span', { class: 'spacer' }), pagada ? null : b('Pasar a cobro por mes', 'btn-ghost', () => pasarAMes(e), 'ss-mes-' + e.empleado_id)));
+        cerrada ? null : el('span', { class: 'spacer' }), cerrada ? null : b('Pasar a cobro por mes', 'btn-ghost', () => pasarAMes(e), 'ss-mes-' + e.empleado_id)));
   }
 
   async function enviar(accion, campos, zona, alOk) {
@@ -203,58 +205,40 @@ export function vistaSemanal(ctx, cont, alCargar) {
     toast('Quitado.'); cargar();
   }
 
-  async function abrirPagar(e) {
-    const zona = el('div', { class: 'stack', id: 'ss-pagar-zona' });
-    const m = modal('Liquidar y pagar semana — ' + e.nombre, zona);
+  async function abrirLiquidar(e) {
+    const zona = el('div', { class: 'stack', id: 'ss-liq-zona' });
+    const m = modal('Liquidar semana — ' + e.nombre, zona);
     montar(zona, el('div', { class: 'skeleton' }));
-    const ctas = await cuentasActivas(ctx);
-    if (!ctas) return m.cerrar();
-    const sC = el('select', { class: 'select', id: 'ss-cuenta' }, el('option', { value: '', text: '¿De qué cuenta sale la plata?' }), ctas.map(k => el('option', { value: k.cuenta_id, text: k.nombre + ' · ' + pesos(k.saldo) })));
-    const iF = el('input', { class: 'input', id: 'ss-fecha', type: 'date', value: hoyART(), max: hoyART() });
-    const det = el('div', { class: 'stack' });
+    const campos = { empleado_id: e.empleado_id, semana_desde: sem() };
+    const r = await enviar('previsualizar_semanal_liquidar', campos, zona);
+    if (!r) return;
+    const p = r.datos;
+    const fila = (a, b2, fuerte) => el('div', { class: 'row' }, el(fuerte ? 'strong' : 'span', { text: a }), el('span', { class: 'spacer' }), el(fuerte ? 'strong' : 'span', { text: b2 }));
     const z2 = el('div', { class: 'stack' });
-    const bVer = el('button', { type: 'button', class: 'btn btn-primary', id: 'ss-ver' }, 'Ver cuánto es');
+    const bOk = el('button', { type: 'button', class: 'btn btn-gold', id: 'ss-confirmar' }, 'Liquidar ' + pesos(p.a_pagar));
     montar(zona, el('p', { class: 'muted small', text: 'Semana del domingo ' + ddmm(datos.semana.desde) + ' al sábado ' + ddmm(datos.semana.hasta) + '.' }),
-      el('div', { class: 'form-grid' }, el('div', { class: 'field' }, el('label', { for: 'ss-cuenta', text: 'Cuenta' }), sC),
-        el('div', { class: 'field' }, el('label', { for: 'ss-fecha', text: 'Fecha del pago' }), iF)),
-      bVer, det, z2);
-    bVer.addEventListener('click', conBloqueo(bVer, async () => {
-      montar(det); montar(z2);
-      if (!sC.value) return montar(z2, aviso('error', 'Elegí de qué cuenta sale la plata.'));
-      if (!FECHA_RE.test(iF.value)) return montar(z2, aviso('error', 'Elegí la fecha.'));
-      const campos = { empleado_id: e.empleado_id, semana_desde: sem(), cuenta_financiera_id: sC.value, fecha: iF.value };
-      const r = await enviar('previsualizar_semanal_pagar', campos, z2);
-      if (!r) return;
-      const p = r.datos;
-      const fila = (a, b, fuerte) => el('div', { class: 'row' }, el(fuerte ? 'strong' : 'span', { text: a }), el('span', { class: 'spacer' }), el(fuerte ? 'strong' : 'span', { text: b }));
-      const bOk = el('button', { type: 'button', class: 'btn btn-gold', id: 'ss-confirmar' }, 'Confirmar pago de ' + pesos(p.a_pagar));
-      montar(det, el('div', { class: 'stack small', id: 'ss-detalle' },
+      el('div', { class: 'stack small', id: 'ss-detalle' },
         (p.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))),
         fila('Total trabajado', pesos(p.bruto), true),
-        (p.mercaderia || []).map(x => fila('Se llevó ' + ddmm(x.fecha) + ': ' + fnum(x.cantidad) + ' ' + x.producto, '− ' + pesos(x.importe))),
-        fila('A pagar', pesos(p.a_pagar), true),
-        el('p', { class: 'muted', text: 'Sale de ' + p.cuenta + ' (queda en ' + pesos(p.saldo_cuenta_proyectado) + ').' }),
-        p.advertencia ? aviso('info', p.advertencia) : null),
-        bOk);
-      bOk.addEventListener('click', conBloqueo(bOk, async () => {
-        montar(z2);
-        await enviar('semanal_pagar', campos, z2, (r2) => terminar(m, r2));
-      }, 'Pagando…'));
-    }, 'Calculando…'));
+        (p.mercaderia || []).map(x => fila('Se llevó: ' + fnum(x.cantidad) + ' ' + x.producto, '− ' + pesos(x.importe))),
+        fila('A pagar', pesos(p.a_pagar), true)),
+      el('p', { class: 'muted small', text: 'Al confirmar queda como sueldo a pagar en Cuentas por pagar. Todavía no sale plata: se paga después con el botón Pagar, en una o varias veces.' }),
+      bOk, z2);
+    bOk.addEventListener('click', conBloqueo(bOk, async () => { montar(z2); await enviar('semanal_liquidar', campos, z2, (r2) => terminar(m, r2)); }, 'Liquidando…'));
   }
 
-  async function anularPago(e) {
-    const iMot = el('input', { class: 'input', id: 'ss-a-motivo', maxlength: '200', placeholder: 'Ej.: estaban mal los días' });
+  async function abrirRehacer(e) {
+    const iMot = el('input', { class: 'input', id: 'ss-r-motivo', maxlength: '200', placeholder: 'Ej.: estaban mal los días' });
     const zona = el('div', { class: 'stack' });
-    const bOk = el('button', { type: 'button', class: 'btn btn-danger', id: 'ss-a-ok' }, 'Anular pago');
-    const m = modal('Anular pago — ' + e.nombre, el('div', { class: 'stack' },
-      el('p', { class: 'muted small', text: 'El pago de ' + pesos(e.a_pagar) + ' se anula: la plata vuelve a la cuenta y la semana queda abierta para corregir y volver a pagar.' }),
-      el('div', { class: 'field' }, el('label', { for: 'ss-a-motivo', text: 'Motivo' }), iMot), bOk, zona));
+    const bOk = el('button', { type: 'button', class: 'btn btn-danger', id: 'ss-r-ok' }, 'Rehacer liquidación');
+    const m = modal('Rehacer liquidación — ' + e.nombre, el('div', { class: 'stack' },
+      el('p', { class: 'muted small', text: 'Se deshace la liquidación de esta semana para poder corregir y volver a liquidar. Solo se puede si todavía no tiene pagos.' }),
+      el('div', { class: 'field' }, el('label', { for: 'ss-r-motivo', text: 'Motivo' }), iMot), bOk, zona));
     bOk.addEventListener('click', conBloqueo(bOk, async () => {
       montar(zona);
       if (iMot.value.trim().length < 3) return montar(zona, aviso('error', 'Escribí el motivo.'));
-      await enviar('semanal_anular_pago', { empleado_id: e.empleado_id, semana_desde: sem(), motivo: iMot.value.trim() }, zona, (r) => terminar(m, r));
-    }, 'Anulando…'));
+      await enviar('semanal_desliquidar', { empleado_id: e.empleado_id, semana_desde: sem(), motivo: iMot.value.trim() }, zona, (r) => terminar(m, r));
+    }, 'Deshaciendo…'));
   }
 
   async function pasarAMes(e) {
