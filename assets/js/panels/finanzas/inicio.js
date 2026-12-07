@@ -12,18 +12,18 @@ export function vistaInicio(ctx, cont, mostrar = false) {
   const desde = hoy.slice(0, 8) + '01';
   const periodo = el('div', { class: 'stack', id: 'fin-periodo', 'data-estado': 'cargando' });
   const cuerpo = el('div', { class: 'stack', id: 'fin-resumen', 'data-estado': 'cargando' });
-  const zonaExtras = el('div', { class: 'stack', id: 'fin-aviso-extras-zona' }); // 10/11: aviso arriba si algún extra no se cobró solo
+  const zonaExtras = el('div', { class: 'stack', id: 'fin-aviso-extras-zona' });
+  const zonaAtrasados = el('div', { class: 'stack', id: 'fin-atrasados', 'data-estado': 'cargando' }); // 07/12: deben hace más de 10 días // 10/11: aviso arriba si algún extra no se cobró solo
   const atajo = (id, titulo, texto, boton, clase) => el('div', { class: 'shortcut', 'data-atajo': 'fin-' + id },
     el('span', { class: 'shortcut-ico', 'aria-hidden': 'true' }), el('h3', { text: titulo }), el('p', { class: 'muted small', text: texto }),
     el('a', { class: 'btn ' + clase, href: '#/finanzas/' + id }, boton));
   montar(cont, el('div', { class: 'card stack card-welcome' },
     el('div', null, el('div', { class: 'row' }, el('span', { class: 'eyebrow', text: 'Resumen' }), el('span', { class: 'spacer' }), bOjo), el('h2', { text: 'Inicio' }),
       el('p', { class: 'muted', text: 'Mes en curso (' + fmtFecha(desde) + ' al ' + fmtFecha(hoy) + '). Todo se calcula desde los movimientos registrados.' })),
-    zonaExtras, periodo, cuerpo,
+    zonaExtras, periodo, cuerpo, zonaAtrasados,
     el('div', { class: 'shortcut-grid' },
-      atajo('cobros', 'Registrar cobro', 'Dinero que entra de un cliente o repartidor.', 'Nuevo cobro', 'btn-primary'),
+      atajo('cobros', 'Cobros del día', 'Revisá las boletas y tildá quién pagó.', 'Ir a Cobros', 'btn-primary'),
       atajo('gastos', 'Registrar gasto', 'Dinero que sale por un gasto.', 'Nuevo gasto', 'btn-ghost'),
-      atajo('transferencias', 'Transferir', 'Mover dinero entre cuentas propias.', 'Nueva transferencia', 'btn-ghost'),
       atajo('pendientes', 'Pendientes', 'Lo que necesita revisión.', 'Ir a Pendientes', 'btn-ghost'))));
   // 05/12 (pedido del usuario): "Cuentas por cobrar" va arriba, al lado de Ingresos. Llega de otra lectura (resumen_finanzas): se completa cuando estén las dos.
   let porCobrar;
@@ -39,8 +39,9 @@ export function vistaInicio(ctx, cont, mostrar = false) {
         tile('Neto (plata − deudas)', typeof d.saldo_total_disponible === 'number' && typeof d.cuentas_por_pagar === 'number' ? pesos(Math.round((d.saldo_total_disponible - d.cuentas_por_pagar) * 100) / 100) : '—', 'neto'),
         tile('Cuentas por pagar', pesos(d.cuentas_por_pagar), 'por_pagar'), tile('Revisiones pendientes', String(d.revisiones_pendientes ?? 0), 'revisiones')),
       el('p', { class: 'muted small', text: 'Ingresos y gastos cuentan lo cargado desde el corte del 05/12 (19:35), cuando las cuentas se igualaron a la plata real. Cuentas por cobrar = lo que deben los clientes. Neto = saldo disponible − cuentas por pagar. Resultado del mes = ingresos − gastos del mes. Las transferencias entre cuentas no son ingreso ni gasto; los sueldos cuentan como gasto cuando se pagan.' }),
-      el('h3', { text: 'Saldo por cuenta' }),
-      !cuentas.length ? vacio('No hay cuentas financieras.') : tabla(['Cuenta', 'Estado', 'Saldo'], cuentas.map(c => ({ dataset: { cuenta: c.cuenta_id },
+      // 07/12: con una sola cuenta (Caja Golden) no hace falta la tabla por cuenta.
+      cuentas.filter(c => c.activa).length > 1 ? el('h3', { text: 'Saldo por cuenta' }) : null,
+      cuentas.filter(c => c.activa).length <= 1 ? null : tabla(['Cuenta', 'Estado', 'Saldo'], cuentas.map(c => ({ dataset: { cuenta: c.cuenta_id },
         celdas: [c.nombre, c.activa ? 'Activa' : 'Inactiva', pesos(c.saldo)] })), 'fin-cuentas'),
       el('h3', { text: 'Movimientos recientes' }),
       !recientes.length ? vacio('Todavía no hay movimientos de dinero.') : tabla(['Concepto', 'Fecha', 'Tipo', 'Cuenta', 'Importe'], recientes.map(m => ({ dataset: { mov: m.movimiento_id },
@@ -61,5 +62,13 @@ export function vistaInicio(ctx, cont, mostrar = false) {
     montar(zonaExtras, nEx > 0 ? el('div', { class: 'notice pending', id: 'fin-aviso-extras', role: 'alert' },
       el('div', { class: 'row' }, el('span', { text: nEx === 1 ? 'Hay 1 extra que no se pudo cobrar solo.' : 'Hay ' + nEx + ' extras que no se pudieron cobrar solos.' }), el('span', { class: 'spacer' }),
         el('a', { class: 'btn btn-primary btn-sm', href: '#/finanzas/extras' }, 'Revisar extras'))) : null);
+  });
+  // 07/12 (pedido del usuario): clientes que deben desde hace más de 10 días (los pagos se aplican a lo más viejo).
+  leer(ctx, zonaAtrasados, 'cobros_atrasados', {}, (d) => {
+    const l = d.clientes || [];
+    montar(zonaAtrasados, el('h3', { text: 'Deben hace más de ' + (d.dias_limite || 10) + ' días' }),
+      !l.length ? el('p', { class: 'muted small', text: 'Nadie debe hace más de ' + (d.dias_limite || 10) + ' días.' })
+        : tabla(['Cliente', 'Debe desde', 'Días', 'Debe hoy'], l.map(c => ({ dataset: { persona: c.persona_id },
+          celdas: [el('a', { href: '#/finanzas/cobrar/' + encodeURIComponent(c.persona_id), text: c.nombre || 'Cliente' }), fmtFecha(c.desde), String(c.dias), pesos(c.deuda)] })), 'fin-atrasados-tabla'));
   });
 }

@@ -4,11 +4,12 @@
 // Después se tilda quién pagó (el importe viene puesto y se puede cambiar) y se guarda todo junto: un registrar_cobro por cliente,
 // el mismo de siempre (baja la deuda y entra la plata a la cuenta). Lo que no se tilda queda debiendo.
 // Lectura: cobros_ver (GOLDEN - Cobros PROD; misma cuenta que la Boleta). Extras y devoluciones: las mismas pantallas de Admin General.
-import { el, montar, aviso, conBloqueo, toast, confirmar } from '../../ui.js';
+import { el, montar, aviso, conBloqueo, toast, confirmar, modal } from '../../ui.js';
 import * as ops from '../../ops.js';
 import { llamar } from '../../api.js';
 import { pesos, cabecera, vacio, leer, numero, hoyART, cuentasActivas, opcionesCuentas, TIPO, avisoFin } from './comun.js';
-import { filasDia, diaTxt } from './boleta.js';
+import { filasDia, diaTxt, htmlBoleta, cssEnPagina } from './boleta.js';
+import { nuevoCobro } from './dinero.js';
 import { abrirCrearExtra, cargarApoyo } from '../admin/pedidos.js';
 import { abrirDevolucion } from '../admin/devoluciones.js';
 import { avisoSinConfirmar } from '../admin/personas.js';
@@ -24,6 +25,16 @@ const estado = { modo: 'dia', fecha: null };
 export function ctxAdminGeneral(ctx) {
   const base = (t) => Object.assign({}, ctx.base(t), { panel_activo: 'admin_general' });
   return Object.assign({}, ctx, { base, pedir: async (t, accion, campos) => llamar(Object.assign({}, base(t), { accion }, campos || {})) });
+}
+
+// + Extra para un cliente (formulario de Admin General con el cliente ya elegido).
+async function abrirExtraPara(ctx, pid, roles, fecha, alExito) {
+  const ag = ctxAdminGeneral(ctx);
+  const apoyo = await cargarApoyo(ag);
+  if (!apoyo.personas || !apoyo.productos) return toast('No pudimos abrir el formulario de extras. Revisá que tengas el panel Admin General.');
+  const persona = apoyo.personas.find(p => p.persona_id === pid);
+  if (!persona) return toast('No encontramos al cliente en Admin General.');
+  abrirCrearExtra(ag, apoyo, { persona, rol: (roles || []).includes('repartidor') && !(roles || []).includes('cliente') ? 'repartidor' : 'cliente', fecha }, async () => { await alExito(); });
 }
 
 // Una fila de la boleta, igual que en la Boleta (mismas etiquetas EXTRA / DEVOLUCIÓN).
@@ -152,14 +163,7 @@ function tarjeta(ctx, c, recargar) {
   iImp.addEventListener('input', () => { if (!chk.checked && iImp.value.trim()) chk.checked = true; pintar(); });
   const fechaCarga = estado.modo === 'dia' ? estado.fecha : (dias.length ? dias[dias.length - 1].fecha : estado.fecha);
   const bExtra = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-accion': 'extra' }, '+ Extra');
-  bExtra.addEventListener('click', conBloqueo(bExtra, async () => {
-    const ag = ctxAdminGeneral(ctx);
-    const apoyo = await cargarApoyo(ag);
-    if (!apoyo.personas || !apoyo.productos) return toast('No pudimos abrir el formulario de extras. Revisá que tengas el panel Admin General.');
-    const persona = apoyo.personas.find(p => p.persona_id === c.persona_id);
-    if (!persona) return toast('No encontramos al cliente en Admin General.');
-    abrirCrearExtra(ag, apoyo, { persona, rol: (c.roles || []).includes('cliente') ? 'cliente' : 'repartidor', fecha: fechaCarga }, async () => { await recargar(); });
-  }, 'Abriendo…'));
+  bExtra.addEventListener('click', conBloqueo(bExtra, () => abrirExtraPara(ctx, c.persona_id, c.roles, fechaCarga, recargar), 'Abriendo…'));
   const bDev = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-accion': 'devolucion' }, '+ Devolución');
   bDev.addEventListener('click', () => abrirDevolucion(ctxAdminGeneral(ctx), { pid: c.persona_id, nombre, fecha: fechaCarga }, async () => { await recargar(); }));
   montar(card,
@@ -174,4 +178,59 @@ function tarjeta(ctx, c, recargar) {
     dif);
   return { nodo: card, persona_id: c.persona_id, nombre, tildado: () => chk.checked, importe: () => numero(iImp.value),
     alCambiar: (f) => { cb = f; }, marcarHecho: () => { chk.disabled = true; iImp.disabled = true; card.classList.add('cb-hecho'); } };
+}
+
+// ---------- Ficha del cliente (Cuentas por cobrar) ----------
+// Registrar cobro: primero la boleta desde el último pago (con + Extra / + Devolución), después el cobro con el total ya puesto.
+export function cobrarConBoleta(ctx, quien, desde, alTerminar) {
+  cssEnPagina();
+  const hoy = hoyART(), min = sumarDias(hoy, -30);
+  const fd = FECHA_RE.test(desde || '') ? (desde < min ? min : (desde > hoy ? hoy : desde)) : hoy;
+  const zona = el('div', { class: 'stack', id: 'cbf-boleta' });
+  const pie = el('div', { class: 'row', id: 'cbf-acciones' });
+  const m = modal('Registrar cobro — ' + quien.nombre, el('div', { class: 'stack' },
+    el('p', { class: 'muted small', text: 'Paso 1 de 2: revisá la boleta desde el ' + diaTxt(fd) + '. Si falta un extra o una devolución, cargalo acá. Después tocá "Está bien, cobrar".' }), zona, pie));
+  let total = 0;
+  const cargar = async () => {
+    montar(zona, el('p', { class: 'muted small', text: 'Armando la boleta…' })); montar(pie);
+    const res = await ctx.pedir(TIPO, 'boleta_persona', { persona_id: quien.persona_id, fecha_desde: fd, fecha_hasta: hoy });
+    if (!zona.isConnected) return;
+    if (res.falla) return montar(zona, aviso('error', 'No pudimos armar la boleta. Reintentá.'));
+    if (ctx.revisarFinSesion(res.r)) return m.cerrar();
+    if (!res.r.success) return montar(zona, avisoFin(res.r));
+    total = r2(res.r.datos.total_a_pagar || 0);
+    const vista = el('div', { id: 'cbf-vista' }); vista.innerHTML = htmlBoleta(res.r.datos); // todo el texto va escapado en htmlBoleta
+    montar(zona, vista);
+    const bEx = el('button', { type: 'button', class: 'btn btn-ghost', id: 'cbf-extra' }, '+ Extra');
+    bEx.addEventListener('click', conBloqueo(bEx, () => abrirExtraPara(ctx, quien.persona_id, quien.roles, hoy, cargar), 'Abriendo…'));
+    const bDv = el('button', { type: 'button', class: 'btn btn-ghost', id: 'cbf-devolucion' }, '+ Devolución');
+    bDv.addEventListener('click', () => abrirDevolucion(ctxAdminGeneral(ctx), { pid: quien.persona_id, nombre: quien.nombre, fecha: hoy }, cargar));
+    const bOk = el('button', { type: 'button', class: 'btn btn-gold', id: 'cbf-ok' }, 'Está bien, cobrar');
+    bOk.addEventListener('click', () => { m.cerrar(); nuevoCobro(ctx, quien, alTerminar, Math.max(total, 0) || undefined); });
+    montar(pie, bEx, bDv, el('span', { class: 'spacer' }), bOk);
+  };
+  cargar();
+  return m;
+}
+
+// Forma de pago del cliente (por día / por semana). Se guarda al cambiarla.
+export function campoFormaPago(ctx, pid) {
+  const s = el('select', { class: 'select', id: 'cc-forma-pago', 'aria-label': 'Forma de pago', disabled: true },
+    el('option', { value: 'dia', text: 'Paga por día' }), el('option', { value: 'semana', text: 'Paga por semana (domingo)' }));
+  const nota = el('span', { class: 'small muted', id: 'cc-forma-nota', 'aria-live': 'polite' });
+  (async () => {
+    const res = await ctx.pedir(TIPO, 'cobros_formas', {});
+    if (!s.isConnected) return;
+    const f = res.r && res.r.success && res.r.datos ? (res.r.datos.formas || []).find(x => x.persona_id === pid) : null;
+    if (!f) { nota.textContent = 'No se pudo leer la forma de pago.'; return; }
+    s.value = f.forma_pago; s.disabled = false; let actual = f.forma_pago;
+    s.addEventListener('change', async () => {
+      s.disabled = true; nota.textContent = 'Guardando…';
+      const r = await ops.ejecutar(ctx.base(TIPO), 'cobros_forma_pago', { persona_id: pid, forma_pago: s.value });
+      s.disabled = false;
+      if (r.r && r.r.success) { actual = s.value; nota.textContent = ''; toast(r.r.mensaje || 'Forma de pago guardada.'); }
+      else { s.value = actual; nota.textContent = r.r ? (r.r.mensaje || 'No se pudo guardar.') : 'No pudimos conectar. Reintentá.'; }
+    });
+  })();
+  return el('div', { class: 'row', id: 'cc-forma' }, el('label', { for: 'cc-forma-pago', class: 'small', text: 'Cómo paga' }), s, nota);
 }

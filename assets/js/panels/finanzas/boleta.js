@@ -103,7 +103,7 @@ export function htmlBoleta(d, logoSrc) {
     '<p class="gb-leg">Comprobante interno · No válido como factura</p></div>';
 }
 
-function cssEnPagina() {
+export function cssEnPagina() {
   if (document.getElementById('gb-css')) return;
   document.head.appendChild(el('link', { id: 'gb-css', rel: 'stylesheet', href: CSS_URL }));
 }

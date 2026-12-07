@@ -3,7 +3,7 @@
 // Una persona con varios roles tiene UNA sola cuenta. Nada se recalcula acá.
 import { el, montar, aviso, conBloqueo } from '../../ui.js';
 import { TIPO, pesos, fmtFecha, sinTilde, estadoCuenta, tile, cabecera, tabla, vacio, leer, operacion, campo, entrada, importeInput, textoArea, selector, numero, texto, conOpcionales, resumenOp, filaDato, conceptoMov } from './comun.js';
-import { nuevoCobro } from './dinero.js';
+import { cobrarConBoleta, campoFormaPago } from './cobros.js';
 import { abrirBoleta } from './boleta.js';
 import { nuevaCompraHugo, HUGO_ID } from './compras.js';
 
@@ -84,9 +84,10 @@ export function vistaCuenta(ctx, cont, pid) {
     const e = estadoCuenta(d.saldo);
     const movs = (d.movimientos || []).slice().reverse(); // más nuevos primero
     const recargar = () => ctx.ir('#/finanzas/cobrar/' + encodeURIComponent(pid));
-    const quien = { persona_id: p.persona_id || pid, nombre: p.nombre || pid };
+    const quien = { persona_id: p.persona_id || pid, nombre: p.nombre || pid, roles: p.roles || [] };
     const bCobro = el('button', { type: 'button', class: 'btn btn-gold btn-sm', id: 'cc-btn-cobro' }, 'Registrar cobro');
-    bCobro.addEventListener('click', conBloqueo(bCobro, () => nuevoCobro(ctx, quien, recargar), 'Abriendo…'));
+    // 07/12: primero la boleta desde el último pago (con + Extra / + Devolución), después el cobro.
+    bCobro.addEventListener('click', () => cobrarConBoleta(ctx, quien, d.ultimo_pago ? d.ultimo_pago.fecha : null, recargar));
     const bAjuste = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'cc-btn-ajuste', onclick: () => nuevoAjuste(ctx, quien, recargar) }, 'Ajuste');
     const bBoleta = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'cc-btn-boleta', onclick: () => abrirBoleta(ctx, quien) }, 'Boleta');
     // 03/11: "Compras" solo en la cuenta de Hugo (lo que Golden le compra se descuenta de su cuenta).
@@ -99,7 +100,7 @@ export function vistaCuenta(ctx, cont, pid) {
           el('span', { class: 'spacer' }), el('span', { class: 'chips' }, el('span', { class: 'chip ' + e.chip, 'data-estado-cuenta': e.k, text: e.txt }))),
         el('div', { class: 'prd-tiles', id: 'cc-saldos' }, tile('Falta pagar', pesos(d.falta_pagar), 'falta_pagar'), tile('Saldo a favor', pesos(d.saldo_a_favor), 'saldo_a_favor'),
           tile('Último pago', d.ultimo_pago ? pesos(d.ultimo_pago.importe) + ' · ' + fmtFecha(d.ultimo_pago.fecha) : 'Sin pagos', 'ultimo_pago')),
-        el('div', { class: 'row', id: 'cc-acciones' }, bCobro, bAjuste, bCompras, bBoleta)),
+        el('div', { class: 'row', id: 'cc-acciones' }, bCobro, bAjuste, bCompras, bBoleta), campoFormaPago(ctx, p.persona_id || pid)),
       (d.alertas || []).length ? aviso('error', 'El historial tiene datos a revisar: ' + d.alertas.map(a => a.codigo).join(', ') + '.', 'ALERTA_CUENTA') : null,
       !movs.length ? vacio('Esta cuenta no tiene movimientos.')
         : tabla(['Fecha', 'Movimiento', 'Concepto', 'Importe', 'Saldo después', 'Acción'], movs.map(m => ({ dataset: { ccm: m.ccm_id, tipo: m.tipo, revertido: m.revertido ? 'si' : 'no' },

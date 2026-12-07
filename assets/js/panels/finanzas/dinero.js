@@ -27,7 +27,7 @@ export function vistaCobros(ctx, cont) {
   recientes(ctx, zona, 'cobro', 'Todavía no hay cobros este mes.');
 }
 // persona = { persona_id, nombre } opcional (desde la ficha de Cuentas por cobrar).
-export async function nuevoCobro(ctx, persona, alTerminar) {
+export async function nuevoCobro(ctx, persona, alTerminar, importeInicial) {
   const cuentas = await cuentasActivas(ctx); if (!cuentas) return;
   let elegida = persona || null;
   const zPersona = el('div', { class: 'stack', id: 'cb-persona' });
@@ -50,7 +50,7 @@ export async function nuevoCobro(ctx, persona, alTerminar) {
   }, 'Buscando…'));
   iBus.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); bBus.click(); } });
   pintarPersona();
-  const iImp = importeInput('cb-importe');
+  const iImp = importeInput('cb-importe', importeInicial); // 07/12: desde la boleta viene el total ya puesto
   const sCta = selector('cb-cuenta', opcionesCuentas(cuentas));
   const iObs = textoArea('cb-obs', 500);
   // 29/11: fecha del cobro (por si se olvidaron de cargarlo): hoy o hasta 30 días atrás.

@@ -43,7 +43,9 @@ export function vistaFinanzas(ctx, partes) {
   const sec = partes[0] || 'inicio';
   if (!MENU.some(m => m.id === sec)) return ctx.ir('#/finanzas/inicio');
   // 10/11 (pedido del usuario): 'Extras' sale del menú (desde el 05/11 se cobran solos). Se entra desde el aviso de Inicio cuando alguno no se pudo cobrar.
-  const nav = MENU.filter(m => m.id !== 'extras' || sec === 'extras').map(m => Object.assign({}, m, PRESENTACION[m.id]));
+  // 07/12 (pedido del usuario): con la Caja Golden (un solo pozo) salen del menú Cuentas financieras y Transferencias (siguen por link directo).
+  const OCULTAS = ['extras', 'cuentas', 'transferencias'];
+  const nav = MENU.filter(m => !OCULTAS.includes(m.id) || sec === m.id).map(m => Object.assign({}, m, PRESENTACION[m.id]));
   const avisos = el('div', { class: 'stack', id: 'fin-pendientes-ops' });
   const zonaApp = el('div', { class: 'stack', id: 'fin-instalar' }); // 17/10: instalar como app (solo en Inicio)
   if (sec === 'inicio') { const t = tarjetaInstalar(); if (t) zonaApp.appendChild(t); zonaApp.appendChild(tarjetaNotificaciones(ctx, 'admin_finanzas')); }
