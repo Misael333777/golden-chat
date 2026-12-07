@@ -499,7 +499,6 @@ function abrirCrearExtra(ctx, apoyo, ini, alExito) {
   const zona = el('div', { class: 'stack', id: 'extra-aviso' });
   const b = el('button', { type: 'submit', class: 'btn btn-primary', id: 'btn-guardar-extra' }, 'Registrar extra');
   // 07/12 (pedido de las chicas de admin): si lo cargan es porque ya se dio. Se registra la entrega completa en el mismo paso (cargo automatico).
-  const sModoEx = el('select', { class: 'select', id: 'extra-modo' }, el('option', { value: 'entrega', text: 'Entrega' }), el('option', { value: 'retiro', text: 'Retiro en Golden' }));
   const fMax = hoyART(), fMin = sumarDias(fMax, -30);
   const fIni = ini && typeof ini.fecha === 'string' && ini.fecha >= fMin && ini.fecha <= fMax ? ini.fecha : fMax;
   const iFec = el('input', { class: 'input', id: 'extra-fecha', type: 'date', min: fMin, max: fMax, value: fIni });
@@ -543,7 +542,6 @@ function abrirCrearExtra(ctx, apoyo, ini, alExito) {
     el('p', { class: 'muted small', text: 'Extra ya entregado, de hoy o de un día anterior (hasta 30 días). Queda registrado como entregado y el cargo va solo a la cuenta. No entra en Producción.' }),
     sPer ? el('div', { class: 'field' }, el('label', { for: 'extra-persona', text: 'Persona' }), sPer) : null,
     el('div', { class: 'field' }, el('label', { for: 'extra-fecha', text: 'Fecha del extra' }), iFec, notaFec),
-    el('div', { class: 'field' }, el('label', { for: 'extra-modo', text: 'Cómo se entregó' }), sModoEx),
     campoRol, zonaEd, resumen, b, zona);
   const m = modal('Cargar extra' + (persona ? ' — ' + (str(persona.nombre) || persona.persona_id) : ''), form);
   armarRoles(); pintarFecha();
@@ -558,7 +556,7 @@ function abrirCrearExtra(ctx, apoyo, ini, alExito) {
     const prods = l.lineas.map(x => x.producto_id);
     if (new Set(prods).size !== prods.length) return montar(zona, aviso('error', 'Hay un producto repetido: juntalo en una sola línea.'));
     const lineas = l.lineas.map(x => { const o = { producto_id: x.producto_id, cantidad: x.cantidad }; if (x.detalle_libre) o.detalle_libre = x.detalle_libre; return o; });
-    const modo = sModoEx.value;
+    const modo = 'entrega';
     await escribir(ctx, zona, 'solicitar_extra', { persona_id: persona.persona_id, rol_pedido: rol, fecha_entrega: fEx, lineas }, async (r) => {
       const r2 = await entregarRecienCargado(ctx, r, persona.persona_id, fEx, lineas, modo);
       m.cerrar(); toast(r2 ? (OK_TXT[r2.codigo] || 'Extra registrado.') : 'Extra cargado. Falta registrar la entrega: hacelo desde la lista de extras.');
