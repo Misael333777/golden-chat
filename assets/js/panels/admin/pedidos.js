@@ -497,7 +497,9 @@ function abrirCrearExtra(ctx, apoyo, ini, alExito) {
   const zonaEd = el('div', { class: 'stack', id: 'extra-editor' });
   const resumen = el('div', { class: 'stack', id: 'extra-resumen', 'aria-live': 'polite' });
   const zona = el('div', { class: 'stack', id: 'extra-aviso' });
-  const b = el('button', { type: 'submit', class: 'btn btn-primary', id: 'btn-guardar-extra' }, 'Crear extra');
+  const b = el('button', { type: 'submit', class: 'btn btn-primary', id: 'btn-guardar-extra' }, 'Registrar extra');
+  // 07/12 (pedido de las chicas de admin): si lo cargan es porque ya se dio. Se registra la entrega completa en el mismo paso (cargo automatico).
+  const sModoEx = el('select', { class: 'select', id: 'extra-modo' }, el('option', { value: 'entrega', text: 'Entrega' }), el('option', { value: 'retiro', text: 'Retiro en Golden' }));
   const fMax = hoyART(), fMin = sumarDias(fMax, -30);
   const fIni = ini && typeof ini.fecha === 'string' && ini.fecha >= fMin && ini.fecha <= fMax ? ini.fecha : fMax;
   const iFec = el('input', { class: 'input', id: 'extra-fecha', type: 'date', min: fMin, max: fMax, value: fIni });
@@ -538,9 +540,10 @@ function abrirCrearExtra(ctx, apoyo, ini, alExito) {
   if (sPer) sPer.addEventListener('change', () => { persona = candidatas.find(p => p.persona_id === sPer.value) || null; armarRoles(); });
   sRol.addEventListener('change', () => { rol = sRol.value; armarEditor(); });
   const form = el('form', { class: 'stack', novalidate: true, autocomplete: 'off' },
-    el('p', { class: 'muted small', text: 'Extra de reposición, de hoy o de un día anterior (hasta 30 días). Cargado por Golden queda aprobado, con la entrega pendiente y sin cargo hasta registrar la entrega. No entra en Producción.' }),
+    el('p', { class: 'muted small', text: 'Extra ya entregado, de hoy o de un día anterior (hasta 30 días). Queda registrado como entregado y el cargo va solo a la cuenta. No entra en Producción.' }),
     sPer ? el('div', { class: 'field' }, el('label', { for: 'extra-persona', text: 'Persona' }), sPer) : null,
     el('div', { class: 'field' }, el('label', { for: 'extra-fecha', text: 'Fecha del extra' }), iFec, notaFec),
+    el('div', { class: 'field' }, el('label', { for: 'extra-modo', text: 'Cómo se entregó' }), sModoEx),
     campoRol, zonaEd, resumen, b, zona);
   const m = modal('Cargar extra' + (persona ? ' — ' + (str(persona.nombre) || persona.persona_id) : ''), form);
   armarRoles(); pintarFecha();
@@ -555,10 +558,35 @@ function abrirCrearExtra(ctx, apoyo, ini, alExito) {
     const prods = l.lineas.map(x => x.producto_id);
     if (new Set(prods).size !== prods.length) return montar(zona, aviso('error', 'Hay un producto repetido: juntalo en una sola línea.'));
     const lineas = l.lineas.map(x => { const o = { producto_id: x.producto_id, cantidad: x.cantidad }; if (x.detalle_libre) o.detalle_libre = x.detalle_libre; return o; });
+    const modo = sModoEx.value;
     await escribir(ctx, zona, 'solicitar_extra', { persona_id: persona.persona_id, rol_pedido: rol, fecha_entrega: fEx, lineas }, async (r) => {
-      m.cerrar(); toast(OK_TXT[r.codigo] || 'Listo.'); await alExito(r, persona, fEx);
+      const r2 = await entregarRecienCargado(ctx, r, persona.persona_id, fEx, lineas, modo);
+      m.cerrar(); toast(r2 ? (OK_TXT[r2.codigo] || 'Extra registrado.') : 'Extra cargado. Falta registrar la entrega: hacelo desde la lista de extras.');
+      await alExito(r2 || r, persona, fEx);
     });
   }, 'Creando…'));
+}
+
+// Busca el extra recien cargado (aprobado, entrega pendiente, mismas lineas) y registra la entrega completa.
+// Si no lo encuentra sin dudas o algo falla, devuelve null: el extra queda como antes y se entrega a mano.
+async function entregarRecienCargado(ctx, r, pid, fecha, lineas, modo) {
+  try {
+    const res = await ctx.pedir(TIPO, 'extras_admin', { modo: 'fecha', fecha });
+    if (res.falla || !res.r || !res.r.success) return null;
+    const pidPed = r && r.datos && typeof r.datos.pedido_id === 'string' ? r.datos.pedido_id : null;
+    const firma = (ls) => ls.map(l => l.producto_id + ':' + Number(l.cantidad)).sort().join('|');
+    const buscada = firma(lineas);
+    let cands = (res.r.datos.extras || []).filter(x => x.persona_id === pid && x.estado === 'aprobado_entrega_pendiente' && x.finanzas === 'no_corresponde');
+    if (pidPed) cands = cands.filter(x => x.pedido_id === pidPed);
+    else cands = cands.filter(x => firma((x.lineas || []).map(l => ({ producto_id: l.producto_id, cantidad: l.cantidad_aprobada }))) === buscada);
+    if (cands.length !== 1) return null;
+    const x = cands[0];
+    const ent = (x.lineas || []).map(l => ({ linea_id: l.linea_id, cantidad_entregada: l.cantidad_aprobada }));
+    if (!ent.length || ent.some(l => !l.linea_id || !(l.cantidad_entregada > 0))) return null;
+    const res2 = await ops.ejecutar(ctx.base(TIPO), 'registrar_entrega', { pedido_id: x.pedido_id, modo_entrega: modo, lineas: ent });
+    if (res2.sinConfirmar || !res2.r || !res2.r.success) return null;
+    return res2.r;
+  } catch (e) { return null; }
 }
 
 function editorLineas(productos, iniciales, cfg) {
