@@ -24,3 +24,20 @@ body.gb-print{margin:0;background:#fff}body.gb-print .gb{border:none}
 .btn.btn-wsp:hover{background:#1EBE5A;border-color:#1EBE5A}
 @page{margin:12mm}
 .gb-frame{position:fixed;right:0;bottom:0;width:0;height:0;border:0}
+/* 07/12 Finanzas → Cobros: boletas del día / de la semana con tilde de pago (la CSP no deja estilos inline). */
+.cb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+@media (max-width:900px){.cb-grid{grid-template-columns:minmax(0,1fr)}}
+.cb-card{gap:10px}.cb-card .gb-dia{margin:0}.cb-nombre{font-size:1.05rem}
+.cb-forma{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--gold-deep)}
+.cb-card.cb-tildado{border:2px solid var(--ok);background:#FBFDFB}.cb-card.cb-hecho{opacity:.6}
+.cb-dias{gap:6px}.cb-dia summary{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#FBF3E3;padding:8px 12px;font-weight:700;font-size:14px;cursor:pointer;list-style:none}
+.cb-dia summary::-webkit-details-marker{display:none}.cb-dia summary::before{content:'▸';color:var(--gold-deep);margin-right:2px}.cb-dia[open] summary::before{content:'▾'}
+.cb-dia summary b,.gb-dia header b{margin-left:auto}
+.cb-marca{font-size:11px;font-weight:800;color:#A63D2F;background:#FBE3DE;border-radius:999px;padding:1px 8px}
+.cb-ant,.cb-pag{font-size:13px;padding:0 2px}.cb-total{font-size:15px;border-top:1px solid var(--line-soft);padding-top:8px}
+.cb-debe{color:var(--warn)}.cb-favor{color:var(--ok)}
+.cb-pago{background:#F6F1E6;border-radius:12px;padding:10px 12px}.cb-card.cb-tildado .cb-pago{background:var(--ok-soft)}
+.cb-check{width:24px;height:24px;accent-color:var(--ok);cursor:pointer}.cb-pago-lbl{font-weight:800;font-size:15px;cursor:pointer}
+.cb-importe{width:130px;text-align:right;font-weight:800}
+.cb-pie{position:sticky;bottom:12px;z-index:2;box-shadow:var(--shadow-lift)}
+@media (max-width:900px){.cb-pie{position:static;box-shadow:var(--shadow-xs)}}

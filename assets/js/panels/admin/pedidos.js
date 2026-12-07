@@ -92,7 +92,7 @@ function avisoNegocio(r) {
 }
 
 // ---------- datos de apoyo (personas y productos), cacheados mientras dura la vista ----------
-async function cargarApoyo(ctx) {
+export async function cargarApoyo(ctx) {
   const [p, c] = await Promise.all([ctx.pedir(TIPO, 'listar_personas', { buscar: '' }), ctx.pedir(TIPO, 'listar_productos', {})]);
   const personas = p.r && p.r.success && p.r.datos && Array.isArray(p.r.datos.personas) ? p.r.datos.personas.filter(x => x && PID.test(x.persona_id || '')) : null;
   // De los productos: id, nombre, unidad, estado e imagen (fotos del catálogo + carrito). Precios y visibilidad por rol SOLO para la referencia de 'Cargar extra' (el backend congela el precio).
@@ -484,7 +484,7 @@ function abrirEntrega(ctx, x, alExito) {
 const listaDe = (persona, rol) => rol === 'repartidor' ? 'mayorista' : (persona && ['minorista', 'mayorista'].includes(persona.lista_precio) ? persona.lista_precio : null);
 const catalogoExtra = (productos, rol, lista) => (productos || []).filter(p => p.activo && (rol === 'repartidor' ? p.visible_repartidores : p.visible_clientes)
   && typeof (lista === 'mayorista' ? p.precio_mayorista : p.precio_minorista) === 'number');
-function abrirCrearExtra(ctx, apoyo, ini, alExito) {
+export function abrirCrearExtra(ctx, apoyo, ini, alExito) {
   const conRol = (p) => rolesActivos(p).filter(r => r === 'cliente' || r === 'repartidor');
   const candidatas = (apoyo.personas || []).filter(p => conRol(p).length).sort((a, b) => (str(a.nombre) || '').localeCompare(str(b.nombre) || '', 'es'));
   let persona = ini && ini.persona ? ini.persona : null;

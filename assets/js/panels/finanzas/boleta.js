@@ -12,7 +12,7 @@ const ENT = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 0, maximumFr
 const plata = (v) => (typeof v === 'number' && Number.isFinite(v) ? '$' + ENT.format(Math.abs(v)) : 'A confirmar');
 const dm = (f) => f.slice(8, 10) + '/' + f.slice(5, 7);
 const dmy = (f) => dm(f) + '/' + f.slice(0, 4);
-const diaTxt = (f) => DIAS[new Date(f + 'T12:00:00Z').getUTCDay()] + ' ' + dm(f);
+export const diaTxt = (f) => DIAS[new Date(f + 'T12:00:00Z').getUTCDay()] + ' ' + dm(f);
 // 10/11: una unidad que es solo un número (p. ej. '1') no se muestra: confundía ('2 1 × $3.500').
 const cant = (l) => (l.cantidad === null || l.cantidad === undefined ? '' : ENT.format(l.cantidad) + (l.unidad && !/^\d+$/.test(l.unidad) ? ' ' + l.unidad : ''));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,7 +31,7 @@ const sinPref = (t) => String(t || '').replace(/^(Extra|Devolución|Compra|Repue
 const valTxt = (v) => (v > 0 ? '+ ' : v < 0 ? '− ' : '') + (v ? plata(v) : 'sin cargo');
 const valCls = (v) => (v > 0 ? 'mas' : v < 0 ? 'menos' : '');
 // Filas de un dia: { tag, tagCls, nom, sub, val, cls }. Una sola fuente para pantalla, impresion e imagen.
-function filasDia(x) {
+export function filasDia(x) {
   const esp = x.cuenta_especial;
   const out = [];
   // 10/11 (pedido del usuario): con cuenta especial (Hugo) el pan francés se muestra como su cuenta real, no a precio de lista.

@@ -31,7 +31,7 @@ export function tarjetaDevoluciones(ctx, persona, pid, fechaFicha, alTerminar) {
     el('p', { class: 'muted small', text: 'Si devolvió productos: se descuentan de su cuenta o se le reponen sin cargo en otra entrega (o las dos cosas).' }));
 }
 
-function abrirDevolucion(ctx, ini, alTerminar) {
+export function abrirDevolucion(ctx, ini, alTerminar) {
   const iFecha = el('input', { class: 'input', id: 'dev-fecha', type: 'date', value: ini.fecha, max: hoyART() });
   const bVer = el('button', { type: 'button', class: 'btn btn-primary', id: 'btn-dev-ver' }, 'Ver lo que se llevó');
   const zona = el('div', { class: 'stack', id: 'dev-zona' });

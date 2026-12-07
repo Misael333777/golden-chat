@@ -6,7 +6,8 @@ import { marco } from '../../marco.js';
 import { TIPO, avisoFin } from './comun.js';
 import { vistaInicio } from './inicio.js';
 import { vistaCuentas } from './cuentas.js';
-import { vistaCobros, vistaGastos, vistaTransferencias } from './dinero.js';
+import { vistaGastos, vistaTransferencias } from './dinero.js';
+import { vistaCobrosBoletas } from './cobros.js';
 import { vistaCobrar, vistaCuenta } from './cobrar.js';
 import { vistaPagar } from './pagar.js';
 import { vistaPrestamos, fichaPrestamo } from './prestamos.js';
@@ -27,7 +28,7 @@ const MENU = [
 const PRESENTACION = {
   inicio: { ico: 'inicio', sub: 'Resumen del día', corto: 'Inicio', tab: true },
   cuentas: { ico: 'banco', sub: 'Bancos y cajas' },
-  cobros: { ico: 'entrada', sub: 'Lo que ingresa', corto: 'Cobros', tab: true },
+  cobros: { ico: 'entrada', sub: 'Revisar y tildar', corto: 'Cobros', tab: true },
   gastos: { ico: 'salida', sub: 'Lo que sale', corto: 'Gastos', tab: true },
   transferencias: { ico: 'cambiar', sub: 'Entre cuentas' },
   cobrar: { ico: 'personas', sub: 'Saldos de clientes', corto: 'Cobrar', tab: true },
@@ -53,7 +54,7 @@ export function vistaFinanzas(ctx, partes) {
   if (ctx.flash) { const f = ctx.flash; ctx.flash = null; if (f.r) avisos.appendChild(avisoFin(f.r)); }
   const resto = partes.slice(1);
   if (sec === 'cuentas') return vistaCuentas(ctx, contenido);
-  if (sec === 'cobros') return vistaCobros(ctx, contenido);
+  if (sec === 'cobros') return vistaCobrosBoletas(ctx, contenido); // 07/12: boletas del día / de la semana y tildes
   if (sec === 'gastos') return vistaGastos(ctx, contenido);
   if (sec === 'transferencias') return vistaTransferencias(ctx, contenido);
   // 04/12: préstamos que dio Golden (Cuentas por cobrar → Préstamos).
