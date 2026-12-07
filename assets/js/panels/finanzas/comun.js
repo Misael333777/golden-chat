@@ -111,6 +111,24 @@ export function operacion(ctx, o) {
     const c = o.datos();
     if (!c || c.__error) return montar(zona, aviso('error', (c && c.__error) || 'Revisá los datos.', 'DATOS_INCOMPLETOS'));
     campos = c;
+    // 07/12: varias partes (ej. un gasto pagado desde varias cuentas). Se revisa cada una y se registran en orden, cada una con su operacion_id.
+    if (Array.isArray(c.__partes)) {
+      const datosPartes = [];
+      for (const pc of c.__partes) {
+        const res = await ctx.pedir(TIPO, o.prev, Object.assign({}, pc, { operacion_id: ops.operacionPara(o.reg, pc) }));
+        if (!caja.isConnected) return;
+        if (res.falla) return montar(zona, avisoFalla(res.falla));
+        if (ctx.revisarFinSesion(res.r)) return m.cerrar();
+        if (!res.r.success && res.r.codigo !== 'OPERACION_INCOMPLETA') return montar(zona, avisoFin(res.r));
+        datosPartes.push(res.r.datos || {});
+      }
+      const bConf = el('button', { type: 'button', class: 'btn btn-gold', id: o.id + '-registrar' }, o.textoConfirmar || 'Confirmar y registrar');
+      bConf.addEventListener('click', conBloqueo(bConf, registrarPartes, 'Registrando…'));
+      montar(paso2, o.resumenPartes ? o.resumenPartes(datosPartes, c.__partes) : null,
+        el('p', { class: 'muted small', text: 'Revisá los datos. Todavía no se registró nada.' }),
+        el('div', { class: 'row' }, bConf, el('button', { type: 'button', class: 'btn btn-ghost', id: o.id + '-volver', onclick: () => { montar(zona); verPaso('datos'); } }, 'Volver a editar')));
+      return verPaso('confirmar');
+    }
     if (!o.prev) return registrar();
     const res = await ctx.pedir(TIPO, o.prev, Object.assign({}, campos, { operacion_id: ops.operacionPara(o.reg, campos) }));
     if (!caja.isConnected) return;
@@ -126,6 +144,32 @@ export function operacion(ctx, o) {
       el('div', { class: 'row' }, bConf, el('button', { type: 'button', class: 'btn btn-ghost', id: o.id + '-volver', onclick: () => { montar(zona); verPaso('datos'); } }, 'Volver a editar')));
     verPaso('confirmar');
   }, o.prev ? 'Revisando…' : 'Registrando…'));
+  // Registra las partes en orden. Si una falla se frena; al reintentar, las ya registradas responden OPERACION_YA_PROCESADA (mismo operacion_id) y no se duplican.
+  let hechas = 0; // partes ya registradas: un reintento sigue desde la que falta (las anteriores no se vuelven a mandar)
+  async function registrarPartes() {
+    const partes = campos.__partes;
+    for (let k = hechas; k < partes.length; k++) {
+      let r = null;
+      for (let intento = 0; ; intento++) {
+        const res = await ops.ejecutar(ctx.base(TIPO), o.reg, partes[k]);
+        if (!caja.isConnected) return;
+        if (res.sinConfirmar) return montar(zona, avisoSinConfirmar(res.falla, res.operacion_id, registrarPartes, () => { partes.forEach(pc => ops.descartar(o.reg, pc)); m.cerrar(); }));
+        if (ctx.revisarFinSesion(res.r)) return m.cerrar();
+        if (res.r.codigo === 'OPERACION_EN_CURSO' && intento < 2) { await espera(1200 * (intento + 1)); if (!caja.isConnected) return; continue; }
+        r = res.r; break;
+      }
+      if (!r.success) {
+        const bRe = el('button', { type: 'button', class: 'btn btn-gold btn-sm', id: o.id + '-reintentar' }, 'Reintentar lo que falta');
+        bRe.addEventListener('click', conBloqueo(bRe, registrarPartes, 'Registrando…'));
+        return montar(zona, el('div', { class: 'stack' }, el('p', { class: 'notice error', text: k ? 'Se registraron ' + k + ' de ' + partes.length + ' cuentas. La que falta dio error (las ya registradas no se repiten).' : 'No se registró nada.' }), avisoFin(r), bRe));
+      }
+      hechas = k + 1;
+      const bV = paso2.querySelector('#' + o.id + '-volver'); if (bV) bV.hidden = true; // con algo ya registrado no se puede volver a editar
+    }
+    m.cerrar();
+    toast('Gasto registrado en ' + partes.length + ' cuentas.');
+    if (o.ok) o.ok({ success: true });
+  }
   async function registrar() {
     for (let intento = 0; ; intento++) {
       const res = await ops.ejecutar(ctx.base(TIPO), o.reg, campos);

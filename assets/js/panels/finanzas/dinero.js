@@ -7,6 +7,7 @@ import { pesos, fmtFecha, cabecera, tabla, vacio, leer, operacion, campo, entrad
   resumenOp, filaDato, cuentasActivas, opcionesCuentas, CATEGORIA_TXT, TIPO, conceptoMov, hoyART } from './comun.js';
 
 const CATEGORIAS_GASTO = ['proveedor', 'servicio', 'alquiler', 'impuesto', 'otro'];
+const d0nota = (ds) => ds.map(d => d.advertencia).filter(Boolean).join(' ') || 'Se registra un gasto por cada cuenta, con el mismo concepto.';
 
 function recientes(ctx, zona, tipo, vacioTxt) {
   leer(ctx, zona, 'movimientos', { tipo_movimiento: tipo }, (d) => {
@@ -83,19 +84,58 @@ async function nuevoGasto(ctx) {
   const sCat = selector('gs-categoria', CATEGORIAS_GASTO.map(k => [k, CATEGORIA_TXT[k]]));
   const iCon = entrada('gs-concepto', { maxlength: '120' });
   const iBen = entrada('gs-beneficiario', { maxlength: '80' });
-  const iImp = importeInput('gs-importe');
-  const sCta = selector('gs-cuenta', opcionesCuentas(cuentas));
   const iFec = fechaInput('gs-fecha');
   const iObs = textoArea('gs-obs', 500);
+  // 07/12: la plata puede salir de varias cuentas. Cada cuenta con su importe; con más de una se registra un gasto por cuenta (mismo concepto).
+  const filas = [];
+  const zCtas = el('div', { class: 'stack', id: 'gs-cuentas' });
+  const totalTxt = el('p', { class: 'small', id: 'gs-total', 'aria-live': 'polite' });
+  const pintarTotal = () => {
+    const vals = filas.map(f => numero(f.imp.value));
+    totalTxt.textContent = filas.length > 1 ? 'Total del gasto: ' + (vals.every(v => v > 0) ? pesos(Math.round(vals.reduce((a, b) => a + b, 0) * 100) / 100) : '—') : '';
+  };
+  const agregarCuenta = () => {
+    const k = filas.length ? Math.max(...filas.map(f => f.k)) + 1 : 0;
+    const usadas = filas.map(f => f.cta.value);
+    const libre = cuentas.find(c => !usadas.includes(c.cuenta_id));
+    const f = { k, imp: importeInput('gs-importe-' + k), cta: selector('gs-cuenta-' + k, opcionesCuentas(cuentas), libre ? libre.cuenta_id : undefined) };
+    f.imp.addEventListener('input', pintarTotal);
+    f.quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-accion': 'quitar-cuenta', onclick: () => { filas.splice(filas.indexOf(f), 1); pintar(); } }, 'Quitar');
+    filas.push(f); pintar();
+  };
+  const bOtra = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'gs-otra-cuenta', onclick: agregarCuenta }, '+ Otra cuenta');
+  const pintar = () => {
+    bOtra.hidden = filas.length >= cuentas.length;
+    montar(zCtas, filas.map((f, i) => el('div', { class: 'form-grid two', 'data-fila-cuenta': String(f.k) },
+      campo(f.cta.id, i ? 'Y también de' : 'Sale de la cuenta', f.cta), campo(f.imp.id, filas.length > 1 ? 'Importe de esta cuenta' : 'Importe', filas.length > 1 ? el('div', { class: 'row' }, f.imp, f.quitar) : f.imp))),
+      el('div', { class: 'row' }, bOtra), totalTxt);
+    pintarTotal();
+  };
+  agregarCuenta();
   operacion(ctx, {
     id: 'op-gasto', titulo: 'Nuevo gasto', prev: 'previsualizar_gasto', reg: 'registrar_gasto',
     form: el('div', { class: 'stack' }, el('div', { class: 'form-grid two' }, campo('gs-categoria', 'Categoría', sCat), campo('gs-concepto', 'Concepto', iCon),
-      campo('gs-beneficiario', 'A quién se pagó (opcional)', iBen), campo('gs-importe', 'Importe', iImp), campo('gs-cuenta', 'Sale de la cuenta', sCta), campo('gs-fecha', 'Fecha', iFec)),
+      campo('gs-beneficiario', 'A quién se pagó (opcional)', iBen), campo('gs-fecha', 'Fecha', iFec)), zCtas,
       campo('gs-obs', 'Observación (opcional)', iObs)),
     datos: () => {
-      const imp = numero(iImp.value); if (!(imp > 0)) return { __error: 'Ingresá un importe mayor a 0.' };
-      return conOpcionales({ categoria: sCat.value, concepto: iCon.value, importe: imp, cuenta_financiera_id: sCta.value, fecha: iFec.value }, { beneficiario: texto(iBen.value), observacion: texto(iObs.value) });
+      const partes = [];
+      for (const f of filas) {
+        const imp = numero(f.imp.value); if (!(imp > 0)) return { __error: filas.length > 1 ? 'Ingresá un importe mayor a 0 en cada cuenta.' : 'Ingresá un importe mayor a 0.' };
+        partes.push({ cuenta: f.cta.value, imp });
+      }
+      if (new Set(partes.map(x => x.cuenta)).size !== partes.length) return { __error: 'Hay una cuenta repetida: juntá el importe en una sola fila.' };
+      const base = { categoria: sCat.value, concepto: iCon.value, fecha: iFec.value };
+      const extra = { beneficiario: texto(iBen.value), observacion: texto(iObs.value) };
+      if (partes.length === 1) return conOpcionales(Object.assign({}, base, { importe: partes[0].imp, cuenta_financiera_id: partes[0].cuenta }), extra);
+      const total = Math.round(partes.reduce((a, x) => a + x.imp, 0) * 100) / 100;
+      const nota = 'Pagado desde ' + partes.length + ' cuentas (total ' + pesos(total) + ')';
+      return { __partes: partes.map(x => conOpcionales(Object.assign({}, base, { importe: x.imp, cuenta_financiera_id: x.cuenta }),
+        Object.assign({}, extra, { observacion: (extra.observacion ? extra.observacion + ' · ' : '') + nota }))) };
     },
+    resumenPartes: (ds, ps) => resumenOp([filaDato('Concepto', ds[0].concepto), filaDato('Categoría', CATEGORIA_TXT[ds[0].categoria] || ds[0].categoria),
+      filaDato('Total', pesos(Math.round(ps.reduce((a, x) => a + x.importe, 0) * 100) / 100), 'importe'),
+      ...ds.map((d, i) => filaDato('Sale de ' + ((d.cuenta || {}).nombre || ''), pesos(d.importe) + ' · queda ' + pesos(d.saldo_cuenta_proyectado), 'parte-' + i)),
+      filaDato('Fecha', fmtFecha(ds[0].fecha))], d0nota(ds)),
     resumen: (d) => resumenOp([filaDato('Concepto', d.concepto), filaDato('Categoría', CATEGORIA_TXT[d.categoria] || d.categoria), filaDato('Importe', pesos(d.importe), 'importe'),
       filaDato('Sale de', (d.cuenta || {}).nombre), filaDato('Saldo de la cuenta después', pesos(d.saldo_cuenta_proyectado), 'saldo_despues'), filaDato('Fecha', fmtFecha(d.fecha))], d.advertencia),
     ok: () => ctx.ir('#/finanzas/gastos'),
