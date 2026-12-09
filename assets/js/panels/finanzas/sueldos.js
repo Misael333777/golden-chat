@@ -42,16 +42,20 @@ export function vistaSueldos(ctx, cont) {
       el('div', { class: 'row' }, el('div', { class: 'field' }, el('label', { for: 'sl-mes', text: 'Mes' }), iMes), bVer)),
     avisos, cuerpo);
   let datos = null;
+  let pagos = {};
 
   async function cargar() {
     montar(avisos);
     if (!MES_RE.test(iMes.value)) return montar(avisos, aviso('error', 'Elegí un mes.'));
     montar(cuerpo, el('div', { class: 'skeleton' }), el('div', { class: 'skeleton' }));
-    const res = await ctx.pedir(TIPO, 'sueldos_mes', { periodo: iMes.value });
+    // 09/12: junto con el mes se leen las deudas para mostrar si cada sueldo liquidado ya está pagado.
+    const [res, resD] = await Promise.all([ctx.pedir(TIPO, 'sueldos_mes', { periodo: iMes.value }), ctx.pedir(TIPO, 'deudas', {})]);
     if (res.falla) return montar(cuerpo, aviso('error', 'No pudimos conectar. Probá de nuevo.'));
     if (ctx.revisarFinSesion(res.r)) return;
     if (!res.r.success) return montar(cuerpo, errorDe(res.r));
     datos = res.r.datos;
+    pagos = {};
+    if (resD && !resD.falla && resD.r && resD.r.success) for (const x of ((resD.r.datos || {}).deudas || [])) pagos[x.deuda_id] = x;
     pintar();
   }
   bVer.addEventListener('click', conBloqueo(bVer, cargar, 'Cargando…'));
@@ -62,13 +66,21 @@ export function vistaSueldos(ctx, cont) {
     if (!lista.length) return montar(cuerpo, aviso('info', 'No hay empleados activos. Se cargan con "Nuevo empleado".'));
     montar(cuerpo,
       el('div', { class: 'card row', id: 'sl-resumen' }, el('strong', { text: nombreMes(d.periodo) }), el('span', { class: 'spacer' }),
-        el('span', { text: 'Total a pagar: ' }), el('strong', { id: 'sl-total', text: pesos(d.totales && d.totales.a_pagar) })),
+        el('span', { text: 'Total a pagar: ' }), el('strong', { id: 'sl-total', text: pesos(d.totales && d.totales.a_pagar) }),
+        // 09/12: lo que todavía falta pagar (los sueldos ya pagados no cuentan).
+        el('span', { text: ' · Falta pagar: ' }), el('strong', { id: 'sl-falta', text: pesos(lista.reduce((a, e) => a + faltaDe(e), 0)) })),
       lista.map(e => tarjetaEmpleado(e)));
   }
+
+  // 09/12 (pedido de la usuaria): estado de pago del sueldo liquidado, según su deuda en Cuentas por pagar.
+  function pagoDe(e) { const liq = e.liquidado; const x = liq ? pagos[liq.deuda_id] : null; return x && x.estado !== 'anulada' ? x : null; }
+  function faltaDe(e) { const t = e.totales || {}; if (!e.liquidado) return typeof t.a_pagar === 'number' ? t.a_pagar : 0; const x = pagoDe(e); return x ? (x.saldo_pendiente || 0) : (typeof t.a_pagar === 'number' ? t.a_pagar : 0); }
 
   function tarjetaEmpleado(e) {
     const t = e.totales || {};
     const liq = e.liquidado;
+    const pg = pagoDe(e);
+    const pagado = !!(pg && pg.estado === 'pagada');
     const tarifa = !e.tarifa ? 'Sin sueldo cargado' : e.tarifa.tipo === 'jornadas'
       ? e.tarifa.tarifas.map(x => x.etiqueta + ' ' + pesos(x.importe)).join(' · ')
       : (e.tarifa.tipo === 'diario' ? pesos(e.tarifa.importe) + ' por día · hora extra ' + pesos(e.tarifa.hora_extra) : pesos(e.tarifa.importe) + ' (' + e.tarifa.tipo + ')');
@@ -80,15 +92,16 @@ export function vistaSueldos(ctx, cont) {
       : fnum(a.dias.normal) + ' días · ' + fnum(a.horas_extra.normal) + ' h extra';
     const resumenTraslado = a.cargada && e.traslado ? ' · traslado pan ' + fnum(a.dias.traslado || 0) + ' días' : '';
     const b = (txt, cls, fn, id) => { const x = el('button', { type: 'button', class: 'btn btn-sm ' + cls, 'data-emp': e.empleado_id, id }, txt); x.addEventListener('click', fn); return x; };
-    const pagar = liq && /^DEU-[0-9A-F]{16}$/.test(liq.deuda_id || '') ? el('a', { class: 'btn btn-sm btn-gold', href: '#/finanzas/pagar/deuda/' + liq.deuda_id, 'data-emp': e.empleado_id }, 'Pagar') : null;
-    const acciones = liq ? [pagar, b('Imprimir', 'btn-ghost', () => imprimir(e, datos.periodo)), b('Rehacer liquidación', 'btn-ghost', () => abrirRehacer(e), 'sl-rehacer-' + e.empleado_id)]
+    const pagar = liq && /^DEU-[0-9A-F]{16}$/.test(liq.deuda_id || '') ? el('a', { class: 'btn btn-sm ' + (pagado ? 'btn-ghost' : 'btn-gold'), href: '#/finanzas/pagar/deuda/' + liq.deuda_id, 'data-emp': e.empleado_id }, pagado ? 'Ver pago' : 'Pagar') : null;
+    const acciones = liq ? [pagar, b('Imprimir', 'btn-ghost', () => imprimir(e, datos.periodo)), pagado ? null : b('Rehacer liquidación', 'btn-ghost', () => abrirRehacer(e), 'sl-rehacer-' + e.empleado_id)]
       : [b('Cargar días', 'btn-primary', () => abrirDias(e), 'sl-dias-' + e.empleado_id), b('Se llevó', 'btn-ghost', () => abrirMercaderia(e)), b('Adelanto', 'btn-ghost', () => abrirAdelanto(e)), b('Descuento', 'btn-ghost', () => abrirDescuento(e), 'sl-desc-' + e.empleado_id),
         b('Liquidar', 'btn-gold', () => abrirLiquidar(e), 'sl-liq-' + e.empleado_id)];
     const filaNov = (txt, imp, id) => el('div', { class: 'row small' }, el('span', { text: txt }), el('span', { class: 'spacer' }), el('span', { text: '− ' + pesos(imp) }),
       liq ? null : (() => { const x = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-anular': id }, 'Anular'); x.addEventListener('click', () => anular(id, txt)); return x; })());
     return el('div', { class: 'card stack sl-emp', 'data-emp': e.empleado_id },
       el('div', { class: 'card-head' }, el('h3', { text: e.nombre }), el('span', { class: 'spacer' }),
-        liq ? el('span', { class: 'chip ok', text: 'Liquidado ' + ddmm(liq.fecha) }) : null),
+        liq ? el('span', { class: 'chip ok', text: 'Liquidado ' + ddmm(liq.fecha) }) : null,
+        pagado ? el('span', { class: 'chip ok', 'data-pagado': 'true', text: 'Pagado' }) : (pg && pg.estado === 'parcialmente_pagada' ? el('span', { class: 'chip warn', text: 'Falta pagar ' + pesos(pg.saldo_pendiente) }) : null)),
       el('p', { class: 'muted small', text: tarifa + trasladoTxt }),
       el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Lo que se lleva se descuenta a precio ' + listaDe(e) }), el('span', { class: 'spacer' }),
         b(listaDe(e) === 'mayorista' ? 'Pasar a minorista' : 'Pasar a mayorista', 'btn-ghost', () => cambiarLista(e), 'sl-lista-' + e.empleado_id)),
