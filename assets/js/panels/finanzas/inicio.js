@@ -38,7 +38,7 @@ export function vistaInicio(ctx, cont, mostrar = false) {
         // 26/10 (pedido del usuario): Neto = toda la plata de las cuentas menos lo que se debe (deudas y sueldos liquidados sin pagar).
         tile('Neto (plata − deudas)', typeof d.saldo_total_disponible === 'number' && typeof d.cuentas_por_pagar === 'number' ? pesos(Math.round((d.saldo_total_disponible - d.cuentas_por_pagar) * 100) / 100) : '—', 'neto'),
         tile('Cuentas por pagar', pesos(d.cuentas_por_pagar), 'por_pagar'), tile('Revisiones pendientes', String(d.revisiones_pendientes ?? 0), 'revisiones')),
-      el('p', { class: 'muted small', text: 'Ingresos y gastos cuentan lo cargado desde el corte del 05/12 (19:35), cuando las cuentas se igualaron a la plata real. Cuentas por cobrar = lo que deben los clientes. Neto = saldo disponible − cuentas por pagar. Resultado del mes = ingresos − gastos del mes. Las transferencias entre cuentas no son ingreso ni gasto; los sueldos cuentan como gasto cuando se pagan.' }),
+      el('p', { class: 'muted small', text: 'Ingresos y gastos cuentan lo cargado desde el 09/12 (19:47), cuando arrancó la Caja Golden con la plata real contada. Cuentas por cobrar = lo que deben los clientes. Neto = saldo disponible − cuentas por pagar. Resultado del mes = ingresos − gastos del mes. Las transferencias entre cuentas no son ingreso ni gasto; los sueldos cuentan como gasto cuando se pagan.' }),
       // 07/12: con una sola cuenta (Caja Golden) no hace falta la tabla por cuenta.
       cuentas.filter(c => c.activa).length > 1 ? el('h3', { text: 'Saldo por cuenta' }) : null,
       cuentas.filter(c => c.activa).length <= 1 ? null : tabla(['Cuenta', 'Estado', 'Saldo'], cuentas.map(c => ({ dataset: { cuenta: c.cuenta_id },
