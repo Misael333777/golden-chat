@@ -22,7 +22,9 @@ export const ACCIONES_FINANZAS = ['registrar_cobro', 'registrar_ajuste', 'revert
   // 05/12: sueldos por semana (GOLDEN - Sueldos Semanal PROD).
   'semanal_config', 'semanal_guardar', 'semanal_mercaderia', 'semanal_mercaderia_quitar', 'semanal_liquidar', 'semanal_desliquidar',
   // 07/12: forma de pago del cliente (GOLDEN - Cobros PROD).
-  'cobros_forma_pago'];
+  'cobros_forma_pago',
+  // 08/12: ingresos varios (clientes de una vez, GOLDEN - Cobros PROD).
+  'cobros_ingreso_vario'];
 const ACCIONES = ['crear_persona', 'editar_persona', 'agregar_rol', 'quitar_rol', 'reactivar_rol', 'habilitar_acceso', 'deshabilitar_acceso',
   'crear_producto', 'editar_producto', 'cambiar_precios', 'activar_producto', 'desactivar_producto',
   'crear_pedido_normal', 'configurar_recurrente', 'agregar_dia', 'cambio_vigente', 'solicitar_extra', 'aprobar_extra', 'rechazar_extra', 'registrar_entrega', 'recuperar_finanzas_extra', 'modificar_extra', 'cancelar_extra',

@@ -50,7 +50,9 @@ export function vistaCobrosBoletas(ctx, cont) {
   const iFec = el('input', { class: 'input', type: 'date', id: 'cb-fecha', max: hoyART() });
   const ayuda = el('p', { class: 'muted small', id: 'cb-ayuda' });
   const zona = el('div', { class: 'stack', id: 'cb-lista', 'data-estado': 'cargando' });
-  montar(cont, cabecera('Cobros', 'Revisá la boleta de cada cliente, cargá lo que falte y tildá quién pagó.'),
+  const bIng = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'cb-ingreso-vario' }, '+ Ingresos varios');
+  bIng.addEventListener('click', () => ingresoVario(ctx));
+  montar(cont, cabecera('Cobros', 'Revisá la boleta de cada cliente, cargá lo que falte y tildá quién pagó.', bIng),
     el('div', { class: 'card stack' },
       el('div', { class: 'row cb-barra' }, el('div', { class: 'row cb-tabs', role: 'tablist' }, bDia, bSem), el('span', { class: 'spacer' }),
         el('label', { class: 'row small', for: 'cb-fecha' }, el('span', { id: 'cb-fecha-txt' }), iFec)),
@@ -70,6 +72,43 @@ export function vistaCobrosBoletas(ctx, cont) {
   bSem.addEventListener('click', () => { estado.modo = 'semana'; estado.fecha = domingoAnterior(estado.fecha); cargar(); });
   iFec.addEventListener('change', () => { if (!FECHA_RE.test(iFec.value) || iFec.value > hoyART()) return; estado.fecha = estado.modo === 'semana' ? domingoAnterior(iFec.value) : iFec.value; cargar(); });
   cargar();
+}
+
+// 08/12 (pedido del usuario): "Ingresos varios" = plata de clientes de una vez que no están en el sistema.
+// Entra directo a la caja y cuenta como ingreso del mes. No es de ningún cliente ni genera deuda.
+async function ingresoVario(ctx) {
+  const cuentas = await cuentasActivas(ctx); if (!cuentas) return;
+  if (!cuentas.length) return toast('No hay una cuenta activa donde entre la plata.');
+  const iCon = el('input', { class: 'input', id: 'iv-concepto', maxlength: '120', autocomplete: 'off', placeholder: 'Ej: venta de mostrador, 3 kg de pan' });
+  const iImp = el('input', { class: 'input', id: 'iv-importe', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'Ej: 6000' });
+  const iFec = el('input', { class: 'input', id: 'iv-fecha', type: 'date', max: hoyART() }); iFec.value = hoyART();
+  iFec.min = sumarDias(hoyART(), -60);
+  const sCta = cuentas.length > 1 ? el('select', { class: 'select', id: 'iv-cuenta' }, opcionesCuentas(cuentas).map(([v, t]) => el('option', { value: v, text: t }))) : null;
+  const avisos = el('div', { class: 'stack', id: 'iv-avisos' });
+  const bOk = el('button', { type: 'button', class: 'btn btn-gold', id: 'iv-guardar' }, 'Guardar ingreso');
+  const campoIv = (id, label, input) => el('div', { class: 'field' }, el('label', { for: id, text: label }), input);
+  const m = modal('Ingresos varios', el('div', { class: 'stack' },
+    el('p', { class: 'muted small', text: 'Para lo que pagan clientes de una vez que no están en el sistema. Entra directo a la caja.' }),
+    campoIv('iv-concepto', '¿De qué es?', iCon),
+    el('div', { class: 'form-grid two' }, campoIv('iv-importe', 'Importe', iImp), campoIv('iv-fecha', 'Fecha', iFec)),
+    sCta ? campoIv('iv-cuenta', 'Entra en', sCta) : el('p', { class: 'small', text: 'Entra en ' + cuentas[0].nombre }),
+    avisos, el('div', { class: 'row' }, el('span', { class: 'spacer' }), bOk)));
+  let campos = null;
+  bOk.addEventListener('click', conBloqueo(bOk, async () => {
+    montar(avisos);
+    const concepto = iCon.value.trim(), imp = numero(iImp.value);
+    if (concepto.length < 2) return montar(avisos, aviso('error', 'Escribí de qué es la plata.'));
+    if (!(imp > 0)) return montar(avisos, aviso('error', 'Ingresá un importe mayor a 0.'));
+    if (!FECHA_RE.test(iFec.value) || iFec.value > hoyART() || iFec.value < iFec.min) return montar(avisos, aviso('error', 'La fecha puede ser de hoy o de hasta 60 días atrás.'));
+    const nuevos = { concepto, importe: imp, fecha: iFec.value, cuenta_id: sCta ? sCta.value : cuentas[0].cuenta_id };
+    if (!campos || JSON.stringify(campos) !== JSON.stringify(nuevos)) campos = nuevos; // mismos datos = mismo reintento (no se duplica)
+    const res = await ops.ejecutar(ctx.base(TIPO), 'cobros_ingreso_vario', campos);
+    if (res.sinConfirmar) return montar(avisos, avisoSinConfirmar(res.falla, res.operacion_id, () => bOk.click(), () => ops.descartar('cobros_ingreso_vario', campos)));
+    if (ctx.revisarFinSesion(res.r)) return m.cerrar();
+    if (!res.r.success) return montar(avisos, avisoFin(res.r));
+    m.cerrar();
+    toast(res.r.codigo === 'OPERACION_YA_PROCESADA' ? 'Ese ingreso ya estaba cargado.' : 'Listo: ingreso de ' + pesos(imp) + ' cargado.');
+  }, 'Guardando…'));
 }
 
 async function pintarCobros(ctx, zona, recargar) {
