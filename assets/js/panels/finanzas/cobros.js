@@ -216,7 +216,9 @@ function tarjeta(ctx, c, recargar) {
     extrasPend ? el('p', { class: 'small cb-debe', text: 'Tiene ' + extrasPend + (extrasPend === 1 ? ' extra' : ' extras') + ' sin sumar a la cuenta: revisalo en Extras antes de cobrar.' }) : null,
     el('div', { class: 'gb-dl cb-total' }, el('b', { text: total < 0 ? 'Tiene a favor' : (total === 0 ? 'No debe nada' : 'Total a cobrar') }), el('b', { text: pesos(Math.abs(total)) })),
     el('div', { class: 'row' }, bExtra, bDev),
-    el('div', { class: 'row cb-pago' }, chk, el('label', { for: chk.id, class: 'cb-pago-lbl', text: 'Pagó' }), el('span', { class: 'spacer' }), el('span', { class: 'small', text: '$' }), iImp),
+    // 09/12 (pedido de la usuaria): un cliente en $0 (o con saldo a favor) no se puede tildar: no hay nada que cobrarle.
+    total > 0 ? el('div', { class: 'row cb-pago' }, chk, el('label', { for: chk.id, class: 'cb-pago-lbl', text: 'Pagó' }), el('span', { class: 'spacer' }), el('span', { class: 'small', text: '$' }), iImp)
+      : el('p', { class: 'small cb-favor cb-sin-deuda', text: total === 0 ? 'Está al día: no hay nada para cobrar.' : 'Tiene saldo a favor: no hay nada para cobrar.' }),
     dif);
   return { nodo: card, persona_id: c.persona_id, nombre, total, tildado: () => chk.checked, importe: () => numero(iImp.value), destildar: () => { chk.checked = false; pintar(); },
     alCambiar: (f) => { cb = f; }, marcarHecho: () => { chk.disabled = true; iImp.disabled = true; card.classList.add('cb-hecho'); } };
