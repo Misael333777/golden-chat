@@ -135,8 +135,11 @@ async function pintarCobros(ctx, zona, recargar) {
     const hechos = new Set(); // clientes ya registrados en este guardado: un reintento no los vuelve a mandar
     bGuardar.addEventListener('click', conBloqueo(bGuardar, async () => {
       montar(avisos);
+      // 09/12: un cliente que no debía nada (total $0) y quedó tildado con $0 no es un cobro: se destilda solo, sin error.
+      const sinDeuda = filas.filter(f => f.tildado() && !(f.importe() > 0) && !(f.total > 0));
+      sinDeuda.forEach(f => f.destildar());
       const m = filas.filter(f => f.tildado());
-      if (!m.length) return montar(avisos, aviso('error', 'Tildá al menos un cliente que pagó.'));
+      if (!m.length) return montar(avisos, aviso(sinDeuda.length ? 'info' : 'error', sinDeuda.length ? (sinDeuda.map(f => f.nombre).join(', ') + ': no debían nada, no hace falta cobrarles.') : 'Tildá al menos un cliente que pagó.'));
       const malos = m.filter(f => !(f.importe() > 0));
       if (malos.length) return montar(avisos, aviso('error', 'Revisá el importe de ' + malos.map(f => f.nombre).join(', ') + ': tiene que ser mayor a 0.'));
       const cuenta = sCta ? sCta.value : (cuentas && cuentas[0] ? cuentas[0].cuenta_id : null);
@@ -211,11 +214,11 @@ function tarjeta(ctx, c, recargar) {
     dias.length ? el('div', { class: 'stack cb-dias' }, bloquesDia) : el('p', { class: 'muted small', text: 'Sin pedidos en estas fechas.' }),
     pag !== 0 ? el('div', { class: 'gb-dl cb-pag' }, el('span', { text: pag < 0 ? 'Ya pagó / descuentos en estas fechas' : 'Ajustes en estas fechas' }), el('span', { text: (pag < 0 ? '− ' : '+ ') + pesos(Math.abs(pag)) })) : null,
     extrasPend ? el('p', { class: 'small cb-debe', text: 'Tiene ' + extrasPend + (extrasPend === 1 ? ' extra' : ' extras') + ' sin sumar a la cuenta: revisalo en Extras antes de cobrar.' }) : null,
-    el('div', { class: 'gb-dl cb-total' }, el('b', { text: total < 0 ? 'Tiene a favor' : 'Total a cobrar' }), el('b', { text: pesos(Math.abs(total)) })),
+    el('div', { class: 'gb-dl cb-total' }, el('b', { text: total < 0 ? 'Tiene a favor' : (total === 0 ? 'No debe nada' : 'Total a cobrar') }), el('b', { text: pesos(Math.abs(total)) })),
     el('div', { class: 'row' }, bExtra, bDev),
     el('div', { class: 'row cb-pago' }, chk, el('label', { for: chk.id, class: 'cb-pago-lbl', text: 'Pagó' }), el('span', { class: 'spacer' }), el('span', { class: 'small', text: '$' }), iImp),
     dif);
-  return { nodo: card, persona_id: c.persona_id, nombre, tildado: () => chk.checked, importe: () => numero(iImp.value),
+  return { nodo: card, persona_id: c.persona_id, nombre, total, tildado: () => chk.checked, importe: () => numero(iImp.value), destildar: () => { chk.checked = false; pintar(); },
     alCambiar: (f) => { cb = f; }, marcarHecho: () => { chk.disabled = true; iImp.disabled = true; card.classList.add('cb-hecho'); } };
 }
 
