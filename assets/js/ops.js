@@ -21,6 +21,8 @@ export const ACCIONES_FINANZAS = ['registrar_cobro', 'registrar_ajuste', 'revert
   'registrar_prestamo', 'registrar_cuota_prestamo', 'registrar_anular_prestamo',
   // 05/12: sueldos por semana (GOLDEN - Sueldos Semanal PROD).
   'semanal_config', 'semanal_guardar', 'semanal_mercaderia', 'semanal_mercaderia_quitar', 'semanal_liquidar', 'semanal_desliquidar',
+  // 19/12: igual que el sueldo del mes (adelanto, descuento, anular).
+  'semanal_adelanto', 'semanal_descuento', 'semanal_anular',
   // 07/12: forma de pago del cliente (GOLDEN - Cobros PROD).
   'cobros_forma_pago',
   // 08/12: ingresos varios (clientes de una vez, GOLDEN - Cobros PROD).

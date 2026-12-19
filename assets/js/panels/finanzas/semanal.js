@@ -4,9 +4,13 @@
 // - A pagar = días × sueldo por día + horas extra × (sueldo por día / 8) − lo que se llevó.
 // - 06/12: como el sueldo del mes. "Liquidar semana" deja el sueldo a pagar en Cuentas por pagar y se paga desde ahí
 //   (en partes, de distintas cuentas y días). "Rehacer liquidación" la deshace si todavía no tiene pagos.
+// - 19/12 (pedido de la usuaria: "a todos los empleados le tiene que aparecer lo mismo"): igual que el sueldo del mes:
+//   Adelanto, Descuento, Anular, tipos de jornada (4 hs / reparto) y traslado de pan si tiene esas tarifas,
+//   cambiar a precio mayorista/minorista lo que se lleva, e Imprimir el recibo.
 // Estos empleados NO aparecen en "Sueldos del mes". El backend (GOLDEN - Sueldos Semanal PROD) valida y calcula todo.
 import * as ops from '../../ops.js';
 import { el, montar, aviso, modal, confirmar, conBloqueo, toast } from '../../ui.js';
+import { numero } from './comun.js';
 
 const TIPO = 'admin_finanzas';
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -32,7 +36,7 @@ export function vistaSemanal(ctx, cont, alCargar) {
   montar(cont,
     el('div', { class: 'card stack', id: 'ss-card' },
       el('div', { class: 'card-head' }, el('h2', { text: 'Cobran por semana' })),
-      el('p', { class: 'muted small', text: 'La semana va de domingo a sábado. Cargá los días y horas extra y lo que se llevó, y tocá "Liquidar semana": queda como sueldo a pagar (botón Pagar), igual que los del mes. Se puede pagar en partes.' }),
+      el('p', { class: 'muted small', text: 'La semana va de domingo a sábado. Cargá los días y horas extra, lo que se llevó, los adelantos y los descuentos, y tocá "Liquidar semana": queda como sueldo a pagar (botón Pagar), igual que los del mes. Se puede pagar en partes.' }),
       el('div', { class: 'row' }, bAnt, el('span', { class: 'spacer' }), titulo, el('span', { class: 'spacer' }), bSig)),
     avisos, cuerpo);
   bAnt.addEventListener('click', () => { if (datos) { desde = sumarDias(datos.semana.desde, -7); cargar(); } });
@@ -83,24 +87,38 @@ export function vistaSemanal(ctx, cont, alCargar) {
   function tarjeta(e) {
     const pagada = e.estado === 'pagada', liquidada = e.estado === 'liquidada', cerrada = pagada || liquidada;
     const lq = e.liquidacion || {};
+    const jornadas = !!(e.tarifa && e.tarifa.tipo === 'jornadas');
+    const j = e.jornadas || {};
     const linkPagar = (txt, cls, id) => lq.deuda_id && /^DEU-[0-9A-F]{16}$/.test(lq.deuda_id) ? el('a', { class: 'btn btn-sm ' + cls, href: '#/finanzas/pagar/deuda/' + lq.deuda_id, 'data-emp': e.empleado_id, id }, txt) : null;
     const b = (txt, cls, fn, id) => { const x = el('button', { type: 'button', class: 'btn btn-sm ' + cls, 'data-emp': e.empleado_id, id }, txt); x.addEventListener('click', fn); return x; };
-    const tarifa = e.tarifa ? pesos(e.tarifa.importe) + ' por día · hora extra ' + pesos(e.tarifa.hora_extra) : 'Sin sueldo por día';
+    const tarifa = !e.tarifa ? 'Sin sueldo por día' : jornadas
+      ? e.tarifa.tarifas.map(x => x.etiqueta + ' ' + pesos(x.importe)).join(' · ') + (e.tarifa.hora_extra ? ' · hora extra ' + pesos(e.tarifa.hora_extra) : '')
+      : pesos(e.tarifa.importe) + ' por día · hora extra ' + pesos(e.tarifa.hora_extra);
+    const trasladoTxt = e.traslado ? ' · traslado pan ' + pesos(e.traslado) + ' por día' : '';
+    const resumen = jornadas
+      ? ['normal ' + fnum(e.dias), '4 hs ' + fnum(j.cuatro_horas), 'reparto ' + fnum(j.reparto)].join(' · ') + ' · ' + fnum(e.horas_extra) + ' h extra'
+      : fnum(e.dias) + ' días · ' + fnum(e.horas_extra) + ' h extra';
     const fila = (a, imp, quitar) => el('div', { class: 'row small' }, el('span', { text: a }), el('span', { class: 'spacer' }), el('span', { text: imp }), quitar);
-    const acciones = pagada ? [linkPagar('Ver pagos', 'btn-ghost', 'ss-ver-' + e.empleado_id)]
-      : liquidada ? [linkPagar('Pagar', 'btn-gold', 'ss-pagar-' + e.empleado_id), b('Rehacer liquidación', 'btn-ghost', () => abrirRehacer(e), 'ss-rehacer-' + e.empleado_id)]
+    const botonX = (fn, txt) => (cerrada ? null : (() => { const x = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': txt || 'Quitar' }, txt || '✕'); x.addEventListener('click', fn); return x; })());
+    const acciones = pagada ? [linkPagar('Ver pagos', 'btn-ghost', 'ss-ver-' + e.empleado_id), b('Imprimir', 'btn-ghost', () => imprimir(e, datos.semana), 'ss-imp-' + e.empleado_id)]
+      : liquidada ? [linkPagar('Pagar', 'btn-gold', 'ss-pagar-' + e.empleado_id), b('Imprimir', 'btn-ghost', () => imprimir(e, datos.semana), 'ss-imp-' + e.empleado_id), b('Rehacer liquidación', 'btn-ghost', () => abrirRehacer(e), 'ss-rehacer-' + e.empleado_id)]
       : [b('Días y horas', 'btn-primary', () => abrirDias(e), 'ss-dias-' + e.empleado_id), b('Se llevó', 'btn-ghost', () => abrirMercaderia(e), 'ss-merc-' + e.empleado_id),
+        b('Adelanto', 'btn-ghost', () => abrirAdelanto(e), 'ss-adel-' + e.empleado_id), b('Descuento', 'btn-ghost', () => abrirDescuento(e), 'ss-desc-' + e.empleado_id),
         b('Liquidar semana', 'btn-gold', () => abrirLiquidar(e), 'ss-liquidar-' + e.empleado_id)];
     return el('div', { class: 'card stack ss-emp', 'data-emp': e.empleado_id, 'data-estado': e.estado },
       el('div', { class: 'card-head' }, el('h3', { text: e.nombre }), el('span', { class: 'spacer' }),
         pagada ? el('span', { class: 'chip ok', text: 'Pagada' }) : liquidada ? el('span', { class: 'chip warn', text: lq.pagado ? 'Falta pagar ' + pesos(lq.falta) : 'Liquidada · sin pagar' }) : el('span', { class: 'chip', text: 'Sin liquidar' })),
-      el('p', { class: 'muted small', text: tarifa + ' · lo que se lleva va a precio ' + e.lista_mercaderia }),
-      el('p', { class: 'small', text: 'Semana: ' + fnum(e.dias) + ' días · ' + fnum(e.horas_extra) + ' h extra' }),
+      el('p', { class: 'muted small', text: tarifa + trasladoTxt }),
+      // 19/12: igual que en el mes, se elige a qué precio se descuenta lo que se lleva.
+      el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Lo que se lleva se descuenta a precio ' + e.lista_mercaderia }), el('span', { class: 'spacer' }),
+        b(e.lista_mercaderia === 'mayorista' ? 'Pasar a minorista' : 'Pasar a mayorista', 'btn-ghost', () => cambiarLista(e), 'ss-lista-' + e.empleado_id)),
+      el('p', { class: 'small', text: 'Semana: ' + resumen + (e.traslado ? ' · traslado pan ' + fnum(j.traslado) + ' días' : '') }),
       (e.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))),
-      (e.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + m.producto + ' (' + m.lista + ')', '− ' + pesos(m.importe),
-        cerrada ? null : (() => { const x = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕'); x.addEventListener('click', () => quitarMerc(e, m)); return x; })())),
+      (e.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + m.producto + ' (' + m.lista + ')', '− ' + pesos(m.importe), botonX(() => quitarMerc(e, m)))),
+      (e.descuentos || []).map(x => fila('Descuento ' + ddmm(x.fecha) + ': ' + x.motivo, '− ' + pesos(x.importe), botonX(() => anular(e, x.item_id, 'Descuento ' + ddmm(x.fecha) + ' de ' + pesos(x.importe)), 'Anular'))),
+      (e.adelantos || []).map(x => fila('Adelanto ' + ddmm(x.fecha) + ' (' + (x.cuenta || '—') + ')', '− ' + pesos(x.importe), botonX(() => anular(e, x.item_id, 'Adelanto ' + ddmm(x.fecha) + ' de ' + pesos(x.importe) + ' (la plata vuelve a la cuenta)'), 'Anular'))),
       el('div', { class: 'row' }, el('strong', { text: 'A pagar' }), el('span', { class: 'spacer' }), el('strong', { class: 'ss-apagar', text: pesos(e.a_pagar) })),
-      liquidada && lq.pagado ? el('p', { class: 'muted small', text: 'Pagado ' + pesos(lq.pagado) + ' · falta ' + pesos(lq.falta) + '.' }) : null,
+      liquidada && lq.pagado ? el('p', { class: 'muted small', text: 'Pagado ' + pesos(lq.pagado) + (e.adelantos_total ? ' (incluye adelantos)' : '') + ' · falta ' + pesos(lq.falta) + '.' }) : null,
       liquidada && !lq.pagado ? el('p', { class: 'muted small', text: 'Liquidada: se paga con el botón Pagar (Cuentas por pagar), en una o varias veces y de las cuentas que quieras.' }) : null,
       (e.avisos || []).length ? aviso('info', e.avisos.join(' ')) : null,
       el('div', { class: 'row' }, acciones,
@@ -119,24 +137,38 @@ export function vistaSemanal(ctx, cont, alCargar) {
   const sem = () => datos.semana.desde;
 
   function abrirDias(e) {
-    const iD = el('input', { class: 'input input-num', id: 'ss-d', type: 'text', inputmode: 'decimal', value: e.dias ? fnum(e.dias) : '' });
-    const iH = el('input', { class: 'input input-num', id: 'ss-h', type: 'text', inputmode: 'decimal', value: e.horas_extra ? fnum(e.horas_extra) : '' });
+    // 19/12: si tiene tarifas por jornada (normal / 4 hs / reparto) o de traslado de pan, se cargan como en el mes.
+    const jornadas = !!(e.tarifa && e.tarifa.tipo === 'jornadas');
+    const j = e.jornadas || {};
+    const inp = (id, v) => el('input', { class: 'input input-num', id, type: 'text', inputmode: 'decimal', value: v ? fnum(v) : '' });
+    const campo = (id, txt, i) => el('div', { class: 'field' }, el('label', { for: id, text: txt }), i);
+    const f = { d: inp('ss-d', e.dias), h: inp('ss-h', e.horas_extra) };
+    if (jornadas) { f.d4 = inp('ss-d4', j.cuatro_horas); f.dr = inp('ss-dr', j.reparto); }
+    if (e.traslado) f.dt = inp('ss-dt', j.traslado);
     const zona = el('div', { class: 'stack' });
     const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'ss-dias-guardar' }, 'Guardar');
     const m = modal('Días y horas — ' + e.nombre, el('div', { class: 'stack' },
       el('p', { class: 'muted small', text: 'Semana del domingo ' + ddmm(datos.semana.desde) + ' al sábado ' + ddmm(datos.semana.hasta) + '. Se puede poner medio día (0,5). Horas extra: las que pasan de las 8 horas, sumadas en la semana.' }),
-      el('div', { class: 'form-grid' }, el('div', { class: 'field' }, el('label', { for: 'ss-d', text: 'Días trabajados' }), iD),
-        el('div', { class: 'field' }, el('label', { for: 'ss-h', text: 'Horas extra' }), iH)),
+      el('div', { class: 'form-grid' },
+        campo('ss-d', jornadas ? 'Días de jornada normal' : 'Días trabajados', f.d),
+        jornadas ? campo('ss-d4', 'Días de 4 horas', f.d4) : null,
+        jornadas ? campo('ss-dr', 'Días de 8 hs con reparto', f.dr) : null,
+        campo('ss-h', 'Horas extra', f.h),
+        e.traslado ? campo('ss-dt', 'Traslado pan (' + pesos(e.traslado) + ' c/u)', f.dt) : null),
       bOk, zona));
     bOk.addEventListener('click', conBloqueo(bOk, async () => {
       montar(zona);
-      const d = leerNum(iD.value), h = leerNum(iH.value);
-      if (!Number.isFinite(d) || d < 0 || d > 7) return montar(zona, aviso('error', 'Los días tienen que ser entre 0 y 7.'));
-      if (Math.round(d * 2) !== d * 2) return montar(zona, aviso('error', 'Los días van enteros o con medio día (0,5).'));
-      if (!Number.isFinite(h) || h < 0) return montar(zona, aviso('error', 'Revisá las horas extra.'));
-      await enviar('semanal_guardar', { empleado_id: e.empleado_id, semana_desde: sem(), dias: d, horas_extra: Math.round(h * 100) / 100 }, zona, (r) => terminar(m, r));
+      const v = Object.fromEntries(Object.entries(f).map(([k, i]) => [k, leerNum(i.value)]));
+      const dias = ['d', 'd4', 'dr', 'dt'].filter(k => k in v);
+      if (dias.some(k => !Number.isFinite(v[k]) || v[k] < 0 || v[k] > 7)) return montar(zona, aviso('error', 'Los días tienen que ser entre 0 y 7.'));
+      if (dias.some(k => Math.round(v[k] * 2) !== v[k] * 2)) return montar(zona, aviso('error', 'Los días van enteros o con medio día (0,5).'));
+      if ((v.d || 0) + (v.d4 || 0) + (v.dr || 0) > 7) return montar(zona, aviso('error', 'Son más de 7 días en la semana.'));
+      if (!Number.isFinite(v.h) || v.h < 0) return montar(zona, aviso('error', 'Revisá las horas extra.'));
+      const campos = { empleado_id: e.empleado_id, semana_desde: sem(), dias: v.d, horas_extra: Math.round(v.h * 100) / 100 };
+      if (jornadas || e.traslado) campos.jornadas = { cuatro_horas: v.d4 || 0, reparto: v.dr || 0, traslado: v.dt || 0 };
+      await enviar('semanal_guardar', campos, zona, (r) => terminar(m, r));
     }, 'Guardando…'));
-    iD.focus();
+    f.d.focus();
   }
 
   function abrirMercaderia(e) {
@@ -205,6 +237,105 @@ export function vistaSemanal(ctx, cont, alCargar) {
     toast('Quitado.'); cargar();
   }
 
+  // 19/12: adelanto (igual que en el mes). La plata sale ahora de la cuenta elegida y se descuenta de esta semana.
+  function abrirAdelanto(e) {
+    const ctas = datos.cuentas || [];
+    const fechaDef = datos.semana.hasta < hoyART() ? datos.semana.hasta : hoyART();
+    const filas = [];
+    const lista = el('div', { class: 'stack', id: 'ss-a-lista' });
+    const total = el('p', { class: 'small', id: 'ss-a-total' });
+    const calc = () => { const t = filas.reduce((a, f) => a + (numero(f.imp.value) > 0 ? Math.round(numero(f.imp.value) * 100) : 0), 0); total.textContent = filas.length > 1 && t ? 'Total de adelantos: ' + pesos(t / 100) : ''; };
+    const agregarFila = () => {
+      const n = filas.length + 1, prev = filas[filas.length - 1];
+      const f = { imp: el('input', { class: 'input input-num', id: 'ss-a-imp-' + n, type: 'text', inputmode: 'decimal', placeholder: 'Importe', 'aria-label': 'Importe ' + n }),
+        fecha: el('input', { class: 'input', id: 'ss-a-fecha-' + n, type: 'date', value: prev ? prev.fecha.value : fechaDef, max: hoyART(), 'aria-label': 'Fecha ' + n }),
+        cta: el('select', { class: 'select', id: 'ss-a-cta-' + n, 'aria-label': 'Cuenta ' + n }, el('option', { value: '', text: '¿De qué cuenta sale?' }), ctas.map(k => el('option', { value: k.cuenta_id, text: k.nombre }))) };
+      if (prev) f.cta.value = prev.cta.value; else if (ctas.length === 1) f.cta.value = ctas[0].cuenta_id;
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕');
+      f.nodo = el('div', { class: 'row sl-a-fila' }, f.imp, f.fecha, f.cta, quitar);
+      quitar.addEventListener('click', () => { if (filas.length === 1) return; filas.splice(filas.indexOf(f), 1); f.nodo.remove(); calc(); });
+      f.imp.addEventListener('input', calc);
+      filas.push(f); lista.appendChild(f.nodo); f.imp.focus();
+    };
+    const bMas = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'ss-a-mas' }, '+ Agregar otro adelanto');
+    bMas.addEventListener('click', agregarFila);
+    const iNota = el('input', { class: 'input', id: 'ss-a-nota', maxlength: '200', placeholder: 'Nota (opcional)' });
+    const zona = el('div', { class: 'stack' });
+    const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'ss-a-guardar' }, 'Registrar');
+    const m = modal('Adelanto — ' + e.nombre, el('div', { class: 'stack' },
+      el('p', { class: 'muted small', text: 'La plata sale ahora de la cuenta elegida y se descuenta de la semana del ' + ddmm(datos.semana.desde) + ' al ' + ddmm(datos.semana.hasta) + '. Podés cargar varios adelantos.' }),
+      lista, bMas,
+      el('div', { class: 'field' }, el('label', { for: 'ss-a-nota', text: 'Nota' }), iNota),
+      total, bOk, zona));
+    agregarFila();
+    let guardados = 0;
+    bOk.addEventListener('click', conBloqueo(bOk, async () => {
+      montar(zona);
+      const items = filas.map(f => ({ f, imp: numero(f.imp.value) }));
+      if (items.some(x => !(x.imp > 0))) return montar(zona, aviso('error', 'Poné el importe en cada renglón (o quitá el que sobra).'));
+      if (items.some(x => !x.f.cta.value)) return montar(zona, aviso('error', 'Elegí la cuenta en cada renglón.'));
+      if (items.some(x => !FECHA_RE.test(x.f.fecha.value))) return montar(zona, aviso('error', 'Elegí la fecha en cada renglón.'));
+      const tot = items.reduce((a, x) => a + Math.round(x.imp * 100), 0) / 100;
+      const txt = items.length === 1 ? 'Adelanto de ' + pesos(items[0].imp) + ' a ' + e.nombre + ' desde ' + items[0].f.cta.options[items[0].f.cta.selectedIndex].text + '. ¿Confirmás?'
+        : items.length + ' adelantos a ' + e.nombre + ' por ' + pesos(tot) + ' en total. ¿Confirmás?';
+      if (!(await confirmar('Confirmar adelanto', txt, 'Registrar'))) return;
+      for (const x of items) {
+        const campos = { empleado_id: e.empleado_id, semana_desde: sem(), fecha: x.f.fecha.value, importe: x.imp, cuenta_financiera_id: x.f.cta.value };
+        if (iNota.value.trim()) campos.nota = iNota.value.trim();
+        const r = await enviar('semanal_adelanto', campos, zona, null);
+        if (!r) { if (guardados) montar(zona, aviso('error', 'Se guardaron ' + guardados + ' y falló uno. Los que ya se guardaron se sacaron de la lista: volvé a tocar Registrar para el resto.')); return; }
+        guardados += 1; filas.splice(filas.indexOf(x.f), 1); x.f.nodo.remove(); calc();
+      }
+      terminar(m, { mensaje: guardados === 1 ? 'Adelanto registrado.' : 'Se registraron ' + guardados + ' adelantos.' });
+    }, 'Registrando…'));
+  }
+
+  // 19/12: descuento (por un fallo, una rotura, etc.). No sale plata de ninguna cuenta.
+  function abrirDescuento(e) {
+    const fechaDef = datos.semana.hasta < hoyART() ? datos.semana.hasta : hoyART();
+    const iImp = el('input', { class: 'input input-num', id: 'ss-ds-imp', type: 'text', inputmode: 'decimal', placeholder: 'Importe' });
+    const iFecha = el('input', { class: 'input', id: 'ss-ds-fecha', type: 'date', value: fechaDef, max: hoyART() });
+    const iMot = el('input', { class: 'input', id: 'ss-ds-motivo', maxlength: '200', placeholder: 'Ej.: error en la elaboración de bizcochos' });
+    const zona = el('div', { class: 'stack' });
+    const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'ss-ds-guardar' }, 'Registrar descuento');
+    const m = modal('Descuento — ' + e.nombre, el('div', { class: 'stack' },
+      el('p', { class: 'muted small', text: 'Se resta del sueldo de la semana del ' + ddmm(datos.semana.desde) + ' al ' + ddmm(datos.semana.hasta) + '. No sale plata de ninguna cuenta. El motivo sale en el recibo.' }),
+      el('div', { class: 'form-grid' }, el('div', { class: 'field' }, el('label', { for: 'ss-ds-imp', text: 'Importe' }), iImp),
+        el('div', { class: 'field' }, el('label', { for: 'ss-ds-fecha', text: 'Fecha' }), iFecha),
+        el('div', { class: 'field' }, el('label', { for: 'ss-ds-motivo', text: 'Motivo' }), iMot)),
+      bOk, zona));
+    bOk.addEventListener('click', conBloqueo(bOk, async () => {
+      montar(zona);
+      const imp = numero(iImp.value);
+      if (!(imp > 0)) return montar(zona, aviso('error', 'Poné el importe.'));
+      if (!FECHA_RE.test(iFecha.value)) return montar(zona, aviso('error', 'Elegí la fecha.'));
+      if (iMot.value.trim().length < 3) return montar(zona, aviso('error', 'Escribí el motivo del descuento.'));
+      if (!(await confirmar('Confirmar descuento', 'Descontar ' + pesos(imp) + ' del sueldo de esta semana de ' + e.nombre + '. ¿Confirmás?', 'Descontar'))) return;
+      await enviar('semanal_descuento', { empleado_id: e.empleado_id, semana_desde: sem(), fecha: iFecha.value, importe: imp, nota: iMot.value.trim() }, zona, (r) => terminar(m, r));
+    }, 'Registrando…'));
+    iImp.focus();
+  }
+
+  // 19/12: anular un adelanto o un descuento cargado por error (queda registrado como anulado).
+  async function anular(e, itemId, txt) {
+    const motivo = await pedirMotivo(txt);
+    if (!motivo) return;
+    const zona = el('div');
+    const r = await enviar('semanal_anular', { empleado_id: e.empleado_id, semana_desde: sem(), item_id: itemId, motivo }, zona);
+    if (!r) return montar(avisos, zona.firstChild || aviso('error', 'No se pudo anular.'));
+    toast(r.mensaje || 'Anulado.'); cargar();
+  }
+
+  // 19/12: a qué precio se descuenta lo que se lleva (mismo botón que en el mes; desde ahora, lo cargado no cambia).
+  async function cambiarLista(e) {
+    const nueva = e.lista_mercaderia === 'mayorista' ? 'minorista' : 'mayorista';
+    if (!(await confirmar('Precio de lo que se lleva', 'Desde ahora, lo que se lleve ' + e.nombre + ' se descuenta a precio ' + nueva + '. Lo que ya está cargado no cambia. ¿Confirmás?', 'Cambiar'))) return;
+    const zona = el('div');
+    const r = await enviar('sueldos_lista_mercaderia', { empleado_id: e.empleado_id, lista: nueva }, zona);
+    if (!r) return montar(avisos, zona.firstChild || aviso('error', 'No se pudo cambiar.'));
+    toast(r.mensaje || 'Listo.'); cargar();
+  }
+
   async function abrirLiquidar(e) {
     const zona = el('div', { class: 'stack', id: 'ss-liq-zona' });
     const m = modal('Liquidar semana — ' + e.nombre, zona);
@@ -221,8 +352,10 @@ export function vistaSemanal(ctx, cont, alCargar) {
         (p.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))),
         fila('Total trabajado', pesos(p.bruto), true),
         (p.mercaderia || []).map(x => fila('Se llevó: ' + fnum(x.cantidad) + ' ' + x.producto, '− ' + pesos(x.importe))),
+        (p.descuentos || []).map(x => fila('Descuento ' + ddmm(x.fecha) + ': ' + x.motivo, '− ' + pesos(x.importe))),
+        (p.adelantos || []).map(x => fila('Adelanto ' + ddmm(x.fecha), '− ' + pesos(x.importe))),
         fila('A pagar', pesos(p.a_pagar), true)),
-      el('p', { class: 'muted small', text: 'Al confirmar queda como sueldo a pagar en Cuentas por pagar. Todavía no sale plata: se paga después con el botón Pagar, en una o varias veces.' }),
+      el('p', { class: 'muted small', text: 'Al confirmar queda como sueldo a pagar en Cuentas por pagar' + (p.adelantos_total ? ' (' + pesos(p.obligacion) + ', con ' + pesos(p.adelantos_total) + ' ya adelantados)' : '') + '. Lo que falta se paga después con el botón Pagar, en una o varias veces.' }),
       bOk, z2);
     bOk.addEventListener('click', conBloqueo(bOk, async () => { montar(z2); await enviar('semanal_liquidar', campos, z2, (r2) => terminar(m, r2)); }, 'Liquidando…'));
   }
@@ -250,4 +383,37 @@ export function vistaSemanal(ctx, cont, alCargar) {
   }
 
   cargar();
+}
+
+function pedirMotivo(txt) {
+  return new Promise((resolve) => {
+    const i = el('input', { class: 'input', id: 'ss-motivo', maxlength: '200', placeholder: 'Motivo' });
+    let listo = false;
+    const fin = (v) => { if (listo) return; listo = true; m.cerrar(); resolve(v); };
+    const bOk = el('button', { type: 'button', class: 'btn btn-danger', id: 'ss-anular-ok' }, 'Anular');
+    bOk.addEventListener('click', () => { const v = i.value.trim(); if (v.length < 3) { i.focus(); return; } fin(v); });
+    const m = modal('Anular', el('div', { class: 'stack' }, el('p', { text: txt }), el('div', { class: 'field' }, el('label', { for: 'ss-motivo', text: '¿Por qué se anula?' }), i),
+      el('div', { class: 'row' }, bOk, el('button', { type: 'button', class: 'btn btn-ghost', onclick: () => fin(null) }, 'Cancelar'))));
+    const obs = new MutationObserver(() => { if (!document.body.contains(m.cuerpo)) { obs.disconnect(); fin(null); } });
+    obs.observe(document.body, { childList: true });
+  });
+}
+
+// 19/12: recibo impreso, igual que el del mes.
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function imprimir(e, semana) {
+  const fila = (a, b, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + esc(a) + '</td><td style="text-align:right">' + esc(b) + '</td></tr>';
+  const html = '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Sueldo ' + esc(e.nombre) + '</title><style>body{font-family:system-ui,sans-serif;padding:24px;max-width:520px}h1{font-size:20px;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin-top:12px}td{padding:6px 4px;border-bottom:1px solid #ddd}.t td{font-weight:700;border-top:2px solid #333}.m{color:#666;font-size:12px}</style></head><body>'
+    + '<h1>Golden — Sueldo semana ' + esc(ddmm(semana.desde)) + ' al ' + esc(ddmm(semana.hasta)) + '</h1><div>' + esc(e.nombre) + '</div><table>'
+    + (e.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))).join('')
+    + fila('Total trabajado', pesos(e.bruto), 't')
+    + (e.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto, '− ' + pesos(m.importe))).join('')
+    + (e.descuentos || []).map(a => fila('Descuento ' + ddmm(a.fecha) + ': ' + a.motivo, '− ' + pesos(a.importe))).join('')
+    + (e.adelantos || []).map(a => fila('Adelanto ' + ddmm(a.fecha), '− ' + pesos(a.importe))).join('')
+    + fila('A pagar', pesos(e.a_pagar), 't') + '</table><p class="m">Comprobante interno.</p></body></html>';
+  const fr = el('iframe', { title: 'Impresión de sueldo', 'aria-hidden': 'true', class: 'gb-frame' });
+  document.body.appendChild(fr);
+  const w = fr.contentWindow;
+  w.document.open(); w.document.write(html); w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch (err) { toast('No se pudo abrir la impresión.'); } setTimeout(() => fr.remove(), 60000); }, 200);
 }
