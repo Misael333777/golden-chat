@@ -2,7 +2,7 @@
 // Solo Admin Finanzas y solo para Hugo. Se registra como ajuste de crédito (registrar_ajuste, mismo circuito idempotente que "Ajuste")
 // con concepto "Compra a Hugo" y el detalle por producto en el motivo. No toca planilla, cierre ni la regla de precio de Hugo.
 import { el, montar } from '../../ui.js';
-import { pesos, operacion, campo, textoArea, texto, conOpcionales, resumenOp, filaDato } from './comun.js';
+import { pesos, operacion, campo, textoArea, texto, conOpcionales, resumenOp, filaDato, fechaInput, hoyART, fmtFecha } from './comun.js';
 
 export const HUGO_ID = 'PER-MVA9680F-E10EFE';
 export const CONCEPTO_COMPRA = 'Compra a Hugo';
@@ -26,6 +26,9 @@ export function nuevaCompraHugo(ctx, quien, alTerminar) {
   const cant = new Map(PRODUCTOS.map(p => [p.id, 0]));
   const zTotal = el('div', { class: 'prod-total', id: 'cmp-total' });
   const iObs = textoArea('cmp-obs', 300, 'Opcional');
+  // 20/12: fecha de la compra (por si se carga otro día): hoy o hasta 30 días atrás.
+  const iFec = fechaInput('cmp-fecha');
+  iFec.min = new Date(Date.parse(hoyART() + 'T00:00:00Z') - 30 * 86400e3).toISOString().slice(0, 10);
   const lineas = () => PRODUCTOS.filter(p => cant.get(p.id) > 0).map(p => ({ p, q: cant.get(p.id), imp: Math.round(p.precio * cant.get(p.id)) }));
   const total = () => lineas().reduce((s, l) => s + l.imp, 0);
   const pintarTotal = () => montar(zTotal, el('span', { text: 'Total a descontar' }), el('strong', { text: pesos(total()) }));
@@ -51,14 +54,15 @@ export function nuevaCompraHugo(ctx, quien, alTerminar) {
   operacion(ctx, {
     id: 'op-compra', titulo: 'Compras a Hugo', prev: 'previsualizar_ajuste', reg: 'registrar_ajuste',
     form: el('div', { class: 'stack' }, el('p', { class: 'muted small', text: 'Cargá lo que Golden le compró a Hugo. El total se descuenta de su cuenta.' }),
-      el('div', { class: 'stack cmp-lista', id: 'cmp-lista' }, filas), zTotal, campo('cmp-obs', 'Observación', iObs)),
+      el('div', { class: 'stack cmp-lista', id: 'cmp-lista' }, filas), zTotal, campo('cmp-fecha', 'Fecha de la compra', iFec), campo('cmp-obs', 'Observación', iObs)),
     datos: () => {
       const l = lineas();
       if (!l.length) return { __error: 'Sumá al menos un producto.' };
+      if (!iFec.value || iFec.value > hoyART() || iFec.value < iFec.min) return { __error: 'La fecha de la compra puede ser de hoy o de hasta 30 días atrás.' };
       const motivo = l.map(x => cantTxt(x.p, x.q) + ' ' + plata(x.imp)).join(', ');
-      return conOpcionales({ persona_id: quien.persona_id, tipo_ajuste: 'credito', importe: total(), motivo: motivo.slice(0, 300), concepto: CONCEPTO_COMPRA }, { observacion: texto(iObs.value) });
+      return conOpcionales({ persona_id: quien.persona_id, tipo_ajuste: 'credito', importe: total(), motivo: motivo.slice(0, 300), concepto: CONCEPTO_COMPRA, fecha_ajuste: iFec.value }, { observacion: texto(iObs.value) });
     },
-    resumen: (d, c) => resumenOp([filaDato('Compra', c.motivo), filaDato('Se descuenta', '−' + pesos(d.importe_ajuste), 'importe'),
+    resumen: (d, c) => resumenOp([filaDato('Compra', c.motivo), filaDato('Fecha de la compra', fmtFecha(c.fecha_ajuste), 'fecha_compra'), filaDato('Se descuenta', '−' + pesos(d.importe_ajuste), 'importe'),
       filaDato('Debe hoy', pesos(d.falta_pagar_actual)), filaDato('Debe después', pesos(d.falta_pagar_proyectado), 'falta_despues'),
       d.saldo_a_favor_proyectado > 0 ? filaDato('Saldo a favor después', pesos(d.saldo_a_favor_proyectado)) : null], 'No mueve dinero de las cajas: solo descuenta de la cuenta de Hugo.'),
     ok: alTerminar,
