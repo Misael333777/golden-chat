@@ -108,15 +108,47 @@ export function vistaCuenta(ctx, cont, pid) {
               m.registrado_por ? el('span', { class: 'cargado-por', 'data-registro': 'si' }, 'Cargó: ', el('b', { text: m.registrado_por }), horaReg(m.creado_en)) : null),
             [...new Set([m.concepto ? conceptoMov(m, false) : null, ORIGEN_TXT[m.origen]].filter(Boolean))].concat(m.motivo ? ['Motivo: ' + m.motivo] : []).join(' · ') || '—',
             (m.importe_firmado > 0 ? '+' : '−') + pesos(Math.abs(m.importe_firmado)), pesos(m.saldo_despues),
-            revertible(m) ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-accion': 'revertir', onclick: () => revertir(ctx, m, recargar) }, 'Revertir') : '—'] })), 'cc-movimientos'),
-      el('p', { class: 'muted small', text: '“+” aumenta lo que la persona debe; “−” lo reduce o genera saldo a favor. Los movimientos no se editan ni se borran: una corrección agrega una reversión o un ajuste.' }));
+            revertible(m) ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-accion': 'revertir', onclick: () => revertir(ctx, m, recargar) }, 'Revertir')
+              : corregible(m) ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-accion': 'corregir-pago', onclick: () => corregirPago(ctx, quien, m, recargar) }, 'Corregir') : '—'] })), 'cc-movimientos'),
+      el('p', { class: 'muted small', text: '“+” aumenta lo que la persona debe; “−” lo reduce o genera saldo a favor. Una corrección agrega una reversión o un ajuste. Un cobro mal cargado hoy o ayer se arregla con “Corregir”.' }));
   });
 }
 
-// Saldo inicial, cargos y ajustes se pueden revertir (los cobros no: tienen dinero asociado). La reversión agrega un movimiento; nada se borra.
+// Saldo inicial, cargos y ajustes se pueden revertir (los cobros no: tienen dinero asociado; un cobro de hoy o ayer se corrige con 'Corregir'). La reversión agrega un movimiento; nada se borra.
 // 30/10: quién cargó cada movimiento (nombre; 'Sistema' para el cobro automático) y a qué hora (Argentina).
 const horaReg = (iso) => { const t = Date.parse(iso || ''); if (!Number.isFinite(t)) return ''; const d = new Date(t - 3 * 3600e3).toISOString(); return ' · ' + d.slice(8, 10) + '/' + d.slice(5, 7) + ' ' + d.slice(11, 16); };
 const REVERSIBLES = ['saldo_inicial', 'cargo', 'ajuste_debito', 'ajuste_credito'];
+// 20/12: un pago mal cargado (cobro manual) se puede corregir o anular el mismo día o el siguiente. Corrige la cuenta del cliente y la caja a la vez
+// (GOLDEN - Cobros PROD, cobros_corregir_pago); queda registrado quién lo corrigió, el importe anterior y el motivo.
+const diaART = (t) => new Date(t - 3 * 3600e3).toISOString().slice(0, 10);
+const corregible = (m) => {
+  if (m.tipo !== 'pago' || m.origen !== 'pago_admin_finanzas' || m.revertido) return false;
+  const t = Date.parse(m.creado_en || ''); if (!Number.isFinite(t)) return false;
+  return diaART(t) >= diaART(Date.now() - 24 * 3600e3);
+};
+function corregirPago(ctx, quien, m, alTerminar) {
+  const sModo = selector('cp-modo', [['importe', 'Cambiar el importe'], ['anular', 'Anular el pago (no se cobró)']]);
+  const iImp = importeInput('cp-importe');
+  const cImp = campo('cp-importe', 'Importe correcto', iImp);
+  const iMot = entrada('cp-motivo', { maxlength: '200', placeholder: 'Ej.: eran 15.000, se cargó 150.000' });
+  const anterior = Math.abs(Number(m.importe_firmado) || 0);
+  sModo.addEventListener('change', () => { cImp.hidden = sModo.value !== 'importe'; });
+  operacion(ctx, {
+    id: 'op-corregir-pago', titulo: 'Corregir pago', reg: 'cobros_corregir_pago', textoConfirmar: 'Corregir pago',
+    form: el('div', { class: 'stack' }, resumenOp([filaDato('Cliente', quien.nombre), filaDato('Pago cargado', pesos(anterior) + ' · ' + fmtFecha(m.fecha)),
+      m.registrado_por ? filaDato('Cargó', m.registrado_por) : null]),
+      el('div', { class: 'form-grid two' }, campo('cp-modo', 'Qué hacer', sModo), cImp), campo('cp-motivo', 'Motivo', iMot)),
+    confirmacion: 'Se corrige el mismo pago en la cuenta del cliente y en la caja (no se agregan movimientos). Queda registrado quién lo corrigió y el motivo.',
+    datos: () => {
+      if (!texto(iMot.value) || texto(iMot.value).length < 3) return { __error: 'Escribí el motivo.' };
+      if (sModo.value === 'anular') return { ccm_id: m.ccm_id, modo: 'anular', motivo: iMot.value };
+      const imp = numero(iImp.value); if (!(imp > 0)) return { __error: 'Ingresá el importe correcto (mayor a 0).' };
+      if (imp === anterior) return { __error: 'Es el mismo importe que ya tiene el pago.' };
+      return { ccm_id: m.ccm_id, modo: 'importe', importe: imp, motivo: iMot.value };
+    },
+    ok: alTerminar,
+  });
+}
 function nuevoAjuste(ctx, quien, alTerminar) {
   const sTipo = selector('aj-tipo', [['debito', 'Débito (aumenta lo que debe)'], ['credito', 'Crédito (reduce lo que debe)']]);
   const iImp = importeInput('aj-importe');
