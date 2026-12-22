@@ -91,6 +91,8 @@ export function vistaSueldos(ctx, cont) {
       ? ['normal ' + fnum(a.dias.normal), '4 hs ' + fnum(a.dias.cuatro_horas), 'reparto ' + fnum(a.dias.reparto)].join(' · ') + ' · ' + fnum((a.horas_extra.normal || 0) + (a.horas_extra.reparto || 0)) + ' h extra'
       : fnum(a.dias.normal) + ' días · ' + fnum(a.horas_extra.normal) + ' h extra';
     const resumenTraslado = a.cargada && e.traslado ? ' · traslado pan ' + fnum(a.dias.traslado || 0) + ' días' : '';
+    // 22/12: otros sueldos por día cargados ese mes (ej. 2 días a $40.000).
+    const resumenOtros = a.cargada && (a.otros || []).length ? ' · ' + a.otros.map(o => (o.dias ? fnum(o.dias) + ' días' : '') + (o.horas ? (o.dias ? ' y ' : '') + fnum(o.horas) + ' h extra' : '') + ' a ' + pesos(o.precio)).join(' · ') : '';
     const b = (txt, cls, fn, id) => { const x = el('button', { type: 'button', class: 'btn btn-sm ' + cls, 'data-emp': e.empleado_id, id }, txt); x.addEventListener('click', fn); return x; };
     const pagar = liq && /^DEU-[0-9A-F]{16}$/.test(liq.deuda_id || '') ? el('a', { class: 'btn btn-sm ' + (pagado ? 'btn-ghost' : 'btn-gold'), href: '#/finanzas/pagar/deuda/' + liq.deuda_id, 'data-emp': e.empleado_id }, pagado ? 'Ver pago' : 'Pagar') : null;
     const acciones = liq ? [pagar, b('Imprimir', 'btn-ghost', () => imprimir(e, datos.periodo)), pagado ? null : b('Rehacer liquidación', 'btn-ghost', () => abrirRehacer(e), 'sl-rehacer-' + e.empleado_id)]
@@ -105,7 +107,9 @@ export function vistaSueldos(ctx, cont) {
       el('p', { class: 'muted small', text: tarifa + trasladoTxt }),
       el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Lo que se lleva se descuenta a precio ' + listaDe(e) }), el('span', { class: 'spacer' }),
         b(listaDe(e) === 'mayorista' ? 'Pasar a minorista' : 'Pasar a mayorista', 'btn-ghost', () => cambiarLista(e), 'sl-lista-' + e.empleado_id)),
-      el('p', { class: 'small', text: 'Mes: ' + resumenDias + resumenTraslado }),
+      el('p', { class: 'small', text: 'Mes: ' + resumenDias + resumenTraslado + resumenOtros }),
+      // 22/12: si no tiene sueldo por día, se avisa y se puede cargar desde acá.
+      !e.tarifa ? el('div', { class: 'row small' }, el('span', { class: 'chip warn', text: 'Falta cargar el sueldo por día' }), el('a', { class: 'btn btn-gold btn-sm', href: '#/finanzas/pagar/empleado/' + e.empleado_id, 'data-emp': e.empleado_id }, 'Cargar sueldo')) : null,
       (e.lineas || []).length ? el('div', { class: 'stack small' }, e.lineas.map(l => el('div', { class: 'row' }, el('span', { text: l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario) }), el('span', { class: 'spacer' }), el('span', { text: pesos(l.importe) })))) : null,
       (e.mercaderia || []).map(m => filaNov('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + (m.unidad || '') + ' ' + m.producto + conLista(m), m.importe, m.novedad_id)),
       (e.adelantos || []).map(x => filaNov('Adelanto ' + ddmm(x.fecha) + ' (' + x.cuenta + ')', x.importe, x.novedad_id)),
@@ -135,8 +139,11 @@ export function vistaSueldos(ctx, cont) {
     toast(r.mensaje || 'Listo.'); cargar();
   }
 
+  // 22/12 (pedido de la usuaria): además del sueldo de siempre, renglones "días × sueldo" con sus horas extra (ese sueldo ÷ 8),
+  // para los días que se pagaron a otro precio (ej. 2 días a $40.000 con 2 h extra a $5.000). El total se ve mientras se carga.
   function abrirDias(e) {
     const jornadas = e.tarifa && e.tarifa.tipo === 'jornadas';
+    const diario = e.tarifa && e.tarifa.tipo === 'diario' ? e.tarifa.importe : null;
     const a = e.asistencia || { dias: {}, horas_extra: {} };
     const inp = (id, v, step) => el('input', { class: 'input input-num', id, type: 'number', min: '0', step: step || '0.5', inputmode: 'decimal', value: a.cargada ? String(v || 0) : '' });
     const campo = (id, txt, i) => el('div', { class: 'field' }, el('label', { for: id, text: txt }), i);
@@ -146,20 +153,59 @@ export function vistaSueldos(ctx, cont) {
     // 06/11: traslado de pan (llevar pan de una panadería a otra), solo para quien tiene ese importe (Isma y Franco).
     if (e.traslado) f.dt = inp('sl-d-traslado', a.dias.traslado);
     const campoTraslado = e.traslado ? campo('sl-d-traslado', 'Traslado pan (' + pesos(e.traslado) + ' c/u)', f.dt) : null;
+    // Otros sueldos por día
+    const otros = [];
+    const listaOtros = el('div', { class: 'stack', id: 'sl-otros' });
+    const total = el('p', { class: 'small', id: 'sl-d-total' });
+    const calc = () => {
+      let t = 0;
+      if (diario !== null) t += Math.round((leerNum(f.dn.value) || 0) * diario) + Math.round((leerNum(f.hn.value) || 0) * diario / 8);
+      if (e.traslado && f.dt) t += Math.round((leerNum(f.dt.value) || 0) * e.traslado);
+      for (const o of otros) { const pr = numero(o.precio.value); if (pr > 0) { t += Math.round((leerNum(o.dias.value) || 0) * pr) + Math.round((leerNum(o.horas.value) || 0) * pr / 8); o.hora.textContent = 'Cada hora extra de estos días: ' + pesos(Math.round(pr / 8)); } else o.hora.textContent = ''; }
+      total.textContent = (jornadas ? '' : 'Total trabajado: ' + pesos(t)) ;
+    };
+    const agregarOtro = (v) => {
+      const n = otros.length + 1;
+      const o = { dias: el('input', { class: 'input input-num', id: 'sl-o-dias-' + n, type: 'number', min: '0', step: '0.5', inputmode: 'decimal', placeholder: 'Días', 'aria-label': 'Días ' + n, value: v ? String(v.dias || 0) : '' }),
+        precio: el('input', { class: 'input input-num', id: 'sl-o-precio-' + n, type: 'text', inputmode: 'decimal', placeholder: 'Sueldo por día $', 'aria-label': 'Sueldo por día ' + n, value: v ? String(v.precio) : '' }),
+        horas: el('input', { class: 'input input-num', id: 'sl-o-horas-' + n, type: 'number', min: '0', step: '0.5', inputmode: 'decimal', placeholder: 'Horas extra', 'aria-label': 'Horas extra ' + n, value: v ? String(v.horas || 0) : '' }),
+        hora: el('span', { class: 'muted small' }) };
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, 'Quitar');
+      o.nodo = el('div', { class: 'card stack sl-o-fila' }, el('div', { class: 'row' }, el('strong', { text: 'Días a otro sueldo' }), el('span', { class: 'spacer' }), quitar),
+        el('div', { class: 'form-grid' }, campo('sl-o-dias-' + n, 'Días', o.dias), campo('sl-o-precio-' + n, 'Sueldo por día ($)', o.precio), campo('sl-o-horas-' + n, 'Horas extra de esos días', o.horas)), o.hora);
+      quitar.addEventListener('click', () => { otros.splice(otros.indexOf(o), 1); o.nodo.remove(); calc(); });
+      [o.dias, o.precio, o.horas].forEach(i => i.addEventListener('input', calc));
+      otros.push(o); listaOtros.appendChild(o.nodo); if (!v) o.dias.focus();
+      calc();
+    };
+    (a.otros || []).forEach(v => agregarOtro(v));
+    const bOtro = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'sl-o-mas' }, '+ Días a otro sueldo');
+    bOtro.addEventListener('click', () => agregarOtro(null));
+    Object.values(f).forEach(i => i.addEventListener('input', calc));
     const zona = el('div', { class: 'stack' });
     const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'sl-dias-guardar' }, 'Guardar');
+    const nombreSueldo = diario !== null ? ' a ' + pesos(diario) : '';
     const m = modal('Días de ' + nombreMes(datos.periodo) + ' — ' + e.nombre, el('div', { class: 'stack' },
-      el('p', { class: 'muted small', text: 'Copiá lo que dice la planilla firmada. Se pueden poner medios días o medias horas (0,5).' }),
+      el('p', { class: 'muted small', text: 'Copiá lo que dice la planilla firmada. Se pueden poner medios días o medias horas (0,5). Si algunos días cobró otro sueldo, tocá "+ Días a otro sueldo": la hora extra de esos días se calcula con ese sueldo (÷ 8).' }),
       jornadas ? el('div', { class: 'form-grid' }, campo('sl-d-normal', 'Días de jornada normal', f.dn), campo('sl-d-cuatro', 'Días de 4 horas', f.d4), campo('sl-d-reparto', 'Días de 8 hs con reparto', f.dr),
         campo('sl-h-normal', 'Horas extra', f.hn), campoTraslado)
-        : el('div', { class: 'form-grid' }, campo('sl-d-normal', 'Días trabajados', f.dn), campo('sl-h-normal', 'Horas extra', f.hn), campoTraslado),
-      bOk, zona));
+        : el('div', { class: 'form-grid' }, campo('sl-d-normal', 'Días trabajados' + nombreSueldo, f.dn), campo('sl-h-normal', 'Horas extra de esos días' + (diario !== null ? ' (' + pesos(Math.round(diario / 8)) + ' c/u)' : ''), f.hn), campoTraslado),
+      listaOtros, bOtro, total, bOk, zona));
+    calc();
     bOk.addEventListener('click', conBloqueo(bOk, async () => {
       montar(zona);
       const v = Object.fromEntries(Object.entries(f).map(([k, i]) => [k, leerNum(i.value)]));
       if (Object.values(v).some(x => !Number.isFinite(x) || x < 0)) return montar(zona, aviso('error', 'Revisá los números.'));
+      const ot = [];
+      for (const o of otros) {
+        const d = leerNum(o.dias.value), h = leerNum(o.horas.value), pr = numero(o.precio.value);
+        if (!Number.isFinite(d) || !Number.isFinite(h) || d < 0 || h < 0) return montar(zona, aviso('error', 'Revisá los días y horas de los otros sueldos.'));
+        if (!d && !h) continue;
+        if (!(pr > 0)) return montar(zona, aviso('error', 'Poné el sueldo por día en cada renglón de "otro sueldo".'));
+        ot.push({ dias: d, precio: pr, horas: h });
+      }
       const campos = { empleado_id: e.empleado_id, periodo: datos.periodo,
-        dias: Object.assign(jornadas ? { normal: v.dn, cuatro_horas: v.d4, reparto: v.dr } : { normal: v.dn }, e.traslado ? { traslado: v.dt } : {}),
+        dias: Object.assign(jornadas ? { normal: v.dn, cuatro_horas: v.d4, reparto: v.dr } : { normal: v.dn }, e.traslado ? { traslado: v.dt } : {}, ot.length ? { otros: ot } : {}),
         // 06/11: Liam ya no tiene horas extra con reparto; todas se pagan como las del día común.
         horas_extra: jornadas ? { normal: v.hn, reparto: 0 } : { normal: v.hn } };
       await enviar('sueldos_asistencia', campos, zona, (r) => terminar(m, r));
@@ -192,7 +238,7 @@ export function vistaSueldos(ctx, cont) {
         lis: el('select', { class: 'select', id: 'sl-m-lista-' + n, 'aria-label': 'Precio ' + n }, el('option', { value: 'minorista', text: 'Minorista' }), el('option', { value: 'mayorista', text: 'Mayorista' })),
         precio: el('span', { class: 'muted small', id: 'sl-m-precio-' + n }) };
       f.lis.value = lis;
-      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕');
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, 'Quitar');
       f.nodo = el('div', { class: 'row sl-m-fila' }, f.sel, f.cant, f.lis, f.precio, quitar);
       quitar.addEventListener('click', () => { if (filas.length === 1) return; filas.splice(filas.indexOf(f), 1); f.nodo.remove(); calc(); });
       f.sel.addEventListener('change', calc); f.cant.addEventListener('input', calc); f.lis.addEventListener('change', calc);
@@ -244,7 +290,7 @@ export function vistaSueldos(ctx, cont) {
         fecha: el('input', { class: 'input', id: 'sl-a-fecha-' + n, type: 'date', value: prev ? prev.fecha.value : fechaDef, max: hoyART(), 'aria-label': 'Fecha ' + n }),
         cta: el('select', { class: 'select', id: 'sl-a-cta-' + n, 'aria-label': 'Cuenta ' + n }, el('option', { value: '', text: '¿De qué cuenta sale?' }), ctas.map(k => el('option', { value: k.cuenta_id, text: k.nombre }))) };
       if (prev) f.cta.value = prev.cta.value;
-      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕');
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, 'Quitar');
       f.nodo = el('div', { class: 'row sl-a-fila' }, f.imp, f.fecha, f.cta, quitar);
       quitar.addEventListener('click', () => { if (filas.length === 1) return; filas.splice(filas.indexOf(f), 1); f.nodo.remove(); calc(); });
       f.imp.addEventListener('input', calc);

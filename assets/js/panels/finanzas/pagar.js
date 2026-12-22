@@ -3,7 +3,8 @@
 // - El saldo pendiente se calcula desde los pagos registrados; nada se borra (anular solo si no tiene pagos).
 // - Sueldos: la obligación del período se carga a mano y congela el sueldo de referencia. Un adelanto es un PAGO ANTICIPADO de esa obligación
 //   (nunca una deuda nueva) y no puede superar el saldo pendiente. Un cambio de sueldo rige hacia adelante y no toca nada ya cargado.
-import { el, montar, aviso, conBloqueo } from '../../ui.js';
+import { el, montar, aviso, conBloqueo, modal, toast } from '../../ui.js';
+import * as ops from '../../ops.js';
 import { vistaSueldos } from './sueldos.js';
 import { vistaSemanal } from './semanal.js';
 import { listaPrestamos, nuevoPrestamo, fichaPrestamo } from './prestamos.js';
@@ -186,17 +187,54 @@ function listaEmpleados(ctx, cuerpo) {
   });
 }
 
+// 22/12 (pedido de la usuaria: "está confuso cómo cargarle el sueldo"): el alta pide todo en un solo paso:
+// nombre, sueldo por día y si cobra por semana o por mes. Por detrás: registrar_empleado → registrar_sueldo (diario) → semanal_config.
+// Cada paso es idempotente (mismo operacion_id si se reintenta), así que un reintento no duplica nada.
 function nuevoEmpleado(ctx) {
-  const iNom = entrada('em-nombre', { maxlength: '80' });
-  const iId = entrada('em-ident', { maxlength: '40', placeholder: 'Legajo, apodo…' });
-  const iObs = textoArea('em-obs', 500);
-  operacion(ctx, {
-    id: 'op-empleado', titulo: 'Nuevo empleado', prev: 'previsualizar_empleado', reg: 'registrar_empleado',
-    form: el('div', { class: 'stack' }, el('div', { class: 'form-grid two' }, campo('em-nombre', 'Nombre', iNom), campo('em-ident', 'Identificación (opcional)', iId)), campo('em-obs', 'Observación (opcional)', iObs)),
-    datos: () => conOpcionales({ nombre: iNom.value }, { identificacion: texto(iId.value), observacion: texto(iObs.value) }),
-    resumen: (d) => { const e = d.empleado || {}; return resumenOp([filaDato('Nombre', e.nombre), e.identificacion ? filaDato('Identificación', e.identificacion) : null], 'Después cargá su sueldo vigente.'); },
-    ok: (r) => ctx.ir(r.datos && EMP.test(r.datos.empleado_id || '') ? '#/finanzas/pagar/empleado/' + r.datos.empleado_id : '#/finanzas/pagar/empleados'),
-  });
+  const iNom = entrada('em-nombre', { maxlength: '80', placeholder: 'Ej.: Nadia Castro' });
+  const iSue = importeInput('em-sueldo');
+  const sCobra = selector('em-cobra', [['mes', 'Por mes'], ['semana', 'Por semana']], 'mes');
+  const zona = el('div', { class: 'stack', id: 'em-aviso' });
+  const bOk = el('button', { type: 'button', class: 'btn btn-gold', id: 'em-crear' }, 'Crear empleado');
+  const m = modal('Nuevo empleado', el('div', { class: 'stack', id: 'op-empleado' },
+    el('div', { class: 'form-grid two' }, campo('em-nombre', 'Nombre', iNom), campo('em-sueldo', 'Sueldo por día ($)', iSue, 'Lo que cobra un día normal. Si algún día cobra otro precio, se pone al cargar los días.'),
+      campo('em-cobra', '¿Cuándo cobra?', sCobra)),
+    bOk, zona));
+  const primeroMesAnterior = () => { const [y, mm] = hoyART().split('-').map(Number); return new Date(Date.UTC(y, mm - 2, 1)).toISOString().slice(0, 10); };
+  let eid = null, conSueldo = false, conSemana = false;
+  const paso = async (accion, campos) => {
+    const res = await ops.ejecutar(ctx.base('admin_finanzas'), accion, campos);
+    if (res.sinConfirmar) { montar(zona, aviso('error', 'No pudimos confirmar si se guardó. Volvé a tocar "Crear empleado": no se duplica.')); return null; }
+    if (ctx.revisarFinSesion(res.r)) { m.cerrar(); return null; }
+    if (!res.r.success && res.r.codigo !== 'OPERACION_YA_PROCESADA') { montar(zona, aviso('error', res.r.mensaje || 'No se pudo completar.', res.r.codigo)); return null; }
+    return res.r;
+  };
+  bOk.addEventListener('click', conBloqueo(bOk, async () => {
+    montar(zona);
+    const nom = texto(iNom.value), imp = numero(iSue.value);
+    if (!nom || nom.length < 2) return montar(zona, aviso('error', 'Escribí el nombre.'));
+    if (!(imp > 0)) return montar(zona, aviso('error', 'Poné el sueldo por día.'));
+    if (!eid) {
+      const r = await paso('registrar_empleado', { nombre: nom });
+      if (!r) return;
+      eid = r.datos && EMP.test(r.datos.empleado_id || '') ? r.datos.empleado_id : null;
+      if (!eid) return montar(zona, aviso('error', 'No se pudo crear el empleado.'));
+      iNom.disabled = true;
+    }
+    if (!conSueldo) {
+      const r = await paso('registrar_sueldo', { empleado_id: eid, importe: imp, periodicidad: 'diario', vigente_desde: primeroMesAnterior(), motivo: 'Alta' });
+      if (!r) return;
+      conSueldo = true; iSue.disabled = true;
+    }
+    if (sCobra.value === 'semana' && !conSemana) {
+      const r = await paso('semanal_config', { empleado_id: eid, semanal: true });
+      if (!r) return;
+      conSemana = true;
+    }
+    m.cerrar();
+    toast(nom + ' quedó cargado: ' + pesos(imp) + ' por día, cobra ' + (sCobra.value === 'semana' ? 'por semana' : 'por mes') + '.');
+    ctx.ir('#/finanzas/pagar/sueldos');
+  }, 'Creando…'));
 }
 
 function fichaEmpleado(ctx, cont, eid) {
@@ -206,11 +244,12 @@ function fichaEmpleado(ctx, cont, eid) {
   leer(ctx, cuerpo, 'empleado', { empleado_id: eid }, (d) => {
     const e = d.empleado || {}; const hist = (d.historial_sueldos || []).slice().reverse(); const obls = (d.obligaciones || []).slice().sort((a, b) => String(b.periodo).localeCompare(String(a.periodo)));
     const recargar = () => ctx.ir('#/finanzas/pagar/empleado/' + encodeURIComponent(eid));
-    const bSueldo = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'emp-btn-sueldo', onclick: () => cambiarSueldo(ctx, e, recargar) }, e.sueldo_vigente || hist.length ? 'Cambiar sueldo' : 'Cargar sueldo');
+    const bSueldo = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'emp-btn-sueldo', onclick: () => cambiarSueldo(ctx, e, recargar) }, e.sueldo_vigente || hist.length ? 'Cambiar sueldo por día' : 'Cargar sueldo por día');
     const baja = e.dado_de_baja === true;
     const bBaja = !baja ? el('button', { type: 'button', class: 'btn btn-danger btn-sm', id: 'emp-btn-baja', onclick: () => darDeBaja(ctx, e, recargar) }, 'Dar de baja') : null;
     const bRest = baja ? el('button', { type: 'button', class: 'btn btn-gold btn-sm', id: 'emp-btn-restaurar', onclick: () => restaurar(ctx, e, recargar) }, 'Restaurar empleado') : null;
-    const bObl = !baja && e.sueldo_vigente ? el('button', { type: 'button', class: 'btn btn-gold btn-sm', id: 'emp-btn-obligacion', onclick: () => cargarObligacion(ctx, e, recargar) }, 'Cargar sueldo del período') : null;
+    // 22/12: se sacó "Cargar sueldo del período" (confundía con Liquidar); los sueldos se liquidan en la pestaña Sueldos.
+    const bObl = null;
     montar(cuerpo,
       el('div', { class: 'card stack section-card' },
         el('div', { class: 'card-head' }, el('div', null, el('h2', { class: 'section-title', id: 'emp-nombre', text: e.nombre }), el('p', { class: 'card-sub', text: e.identificacion || 'Empleado' }))),
@@ -256,13 +295,15 @@ function restaurar(ctx, e, alTerminar) {
 function cambiarSueldo(ctx, e, alTerminar) {
   const v = e.sueldo_vigente;
   const iImp = importeInput('su-importe');
-  const sPer = selector('su-periodicidad', Object.entries(PERIODICIDAD_TXT), v ? v.periodicidad : 'mensual');
+  // 22/12: siempre por día (es lo único que usan Sueldos del mes y Cobran por semana).
+  const sPer = { value: 'diario' };
   const iDesde = entrada('su-desde', { type: 'date' }); iDesde.value = hoyART();
   const iMot = entrada('su-motivo', { maxlength: '300', placeholder: v ? 'Aumento, reducción…' : 'Alta' });
   operacion(ctx, {
-    id: 'op-sueldo', titulo: v ? 'Cambiar sueldo' : 'Cargar sueldo', prev: 'previsualizar_sueldo', reg: 'registrar_sueldo',
+    id: 'op-sueldo', titulo: v ? 'Cambiar sueldo por día' : 'Cargar sueldo por día', prev: 'previsualizar_sueldo', reg: 'registrar_sueldo',
     form: el('div', { class: 'stack' }, el('p', { text: e.nombre + (v ? ' · hoy: ' + sueldoTxt(v) : '') }),
-      el('div', { class: 'form-grid two' }, campo('su-importe', 'Nuevo sueldo', iImp), campo('su-periodicidad', 'Periodicidad', sPer), campo('su-desde', 'Rige desde', iDesde), campo('su-motivo', 'Motivo', iMot))),
+      el('div', { class: 'form-grid two' }, campo('su-importe', 'Sueldo por día ($)', iImp), campo('su-desde', 'Rige desde', iDesde), campo('su-motivo', 'Motivo', iMot)),
+      el('p', { class: 'muted small', text: 'Si algún día cobra otro precio (ej. $40.000), no hace falta cambiarlo acá: se pone al cargar los días.' })),
     datos: () => {
       const imp = numero(iImp.value); if (!(imp > 0)) return { __error: 'Ingresá un sueldo mayor a 0.' };
       if (!texto(iMot.value)) return { __error: 'Escribí el motivo.' };

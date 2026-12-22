@@ -98,6 +98,8 @@ export function vistaSemanal(ctx, cont, alCargar) {
     const resumen = jornadas
       ? ['normal ' + fnum(e.dias), '4 hs ' + fnum(j.cuatro_horas), 'reparto ' + fnum(j.reparto)].join(' · ') + ' · ' + fnum(e.horas_extra) + ' h extra'
       : fnum(e.dias) + ' días · ' + fnum(e.horas_extra) + ' h extra';
+    // 22/12: días a otro sueldo (ej. 1 día a $40.000).
+    const resumenOtros = (j.otros || []).map(o => ' · ' + (o.dias ? fnum(o.dias) + ' días' : '') + (o.horas ? (o.dias ? ' y ' : '') + fnum(o.horas) + ' h extra' : '') + ' a ' + pesos(o.precio)).join('');
     const fila = (a, imp, quitar) => el('div', { class: 'row small' }, el('span', { text: a }), el('span', { class: 'spacer' }), el('span', { text: imp }), quitar);
     const botonX = (fn, txt) => (cerrada ? null : (() => { const x = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': txt || 'Quitar' }, txt || '✕'); x.addEventListener('click', fn); return x; })());
     const acciones = pagada ? [linkPagar('Ver pagos', 'btn-ghost', 'ss-ver-' + e.empleado_id), b('Imprimir', 'btn-ghost', () => imprimir(e, datos.semana), 'ss-imp-' + e.empleado_id)]
@@ -112,7 +114,8 @@ export function vistaSemanal(ctx, cont, alCargar) {
       // 19/12: igual que en el mes, se elige a qué precio se descuenta lo que se lleva.
       el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Lo que se lleva se descuenta a precio ' + e.lista_mercaderia }), el('span', { class: 'spacer' }),
         b(e.lista_mercaderia === 'mayorista' ? 'Pasar a minorista' : 'Pasar a mayorista', 'btn-ghost', () => cambiarLista(e), 'ss-lista-' + e.empleado_id)),
-      el('p', { class: 'small', text: 'Semana: ' + resumen + (e.traslado ? ' · traslado pan ' + fnum(j.traslado) + ' días' : '') }),
+      el('p', { class: 'small', text: 'Semana: ' + resumen + resumenOtros + (e.traslado ? ' · traslado pan ' + fnum(j.traslado) + ' días' : '') }),
+      !e.tarifa ? el('div', { class: 'row small' }, el('span', { class: 'chip warn', text: 'Falta cargar el sueldo por día' }), el('a', { class: 'btn btn-gold btn-sm', href: '#/finanzas/pagar/empleado/' + e.empleado_id, 'data-emp': e.empleado_id }, 'Cargar sueldo')) : null,
       (e.lineas || []).map(l => fila(l.concepto + ' ' + fnum(l.cantidad) + ' × ' + pesos(l.unitario), pesos(l.importe))),
       (e.mercaderia || []).map(m => fila('Se llevó ' + ddmm(m.fecha) + ': ' + fnum(m.cantidad) + ' ' + m.producto + ' (' + m.lista + ')', '− ' + pesos(m.importe), botonX(() => quitarMerc(e, m)))),
       (e.descuentos || []).map(x => fila('Descuento ' + ddmm(x.fecha) + ': ' + x.motivo, '− ' + pesos(x.importe), botonX(() => anular(e, x.item_id, 'Descuento ' + ddmm(x.fecha) + ' de ' + pesos(x.importe)), 'Anular'))),
@@ -136,36 +139,75 @@ export function vistaSemanal(ctx, cont, alCargar) {
   const terminar = (m, r) => { m.cerrar(); toast(r.mensaje || 'Listo.'); cargar(); };
   const sem = () => datos.semana.desde;
 
+  // 22/12: sin tope de 7 días (quien cobra por quincena carga todos sus días en la semana que cobra) y con renglones
+  // "días × otro sueldo" con sus horas extra (ese sueldo ÷ 8). El total se ve mientras se carga.
   function abrirDias(e) {
     // 19/12: si tiene tarifas por jornada (normal / 4 hs / reparto) o de traslado de pan, se cargan como en el mes.
     const jornadas = !!(e.tarifa && e.tarifa.tipo === 'jornadas');
+    const diario = e.tarifa && !jornadas ? e.tarifa.importe : null;
     const j = e.jornadas || {};
-    const inp = (id, v) => el('input', { class: 'input input-num', id, type: 'text', inputmode: 'decimal', value: v ? fnum(v) : '' });
+    const inp = (id, v, ph) => el('input', { class: 'input input-num', id, type: 'text', inputmode: 'decimal', value: v ? fnum(v) : '', placeholder: ph || '' });
     const campo = (id, txt, i) => el('div', { class: 'field' }, el('label', { for: id, text: txt }), i);
     const f = { d: inp('ss-d', e.dias), h: inp('ss-h', e.horas_extra) };
     if (jornadas) { f.d4 = inp('ss-d4', j.cuatro_horas); f.dr = inp('ss-dr', j.reparto); }
     if (e.traslado) f.dt = inp('ss-dt', j.traslado);
+    const otros = [];
+    const listaOtros = el('div', { class: 'stack', id: 'ss-otros' });
+    const total = el('p', { class: 'small', id: 'ss-d-total' });
+    const n0 = (x) => { const v = leerNum(x); return Number.isFinite(v) ? v : 0; };
+    const calc = () => {
+      let t = 0;
+      if (diario !== null) t += Math.round(n0(f.d.value) * diario) + Math.round(n0(f.h.value) * diario / 8);
+      if (e.traslado && f.dt) t += Math.round(n0(f.dt.value) * e.traslado);
+      for (const o of otros) { const pr = numero(o.precio.value); if (pr > 0) { t += Math.round(n0(o.dias.value) * pr) + Math.round(n0(o.horas.value) * pr / 8); o.hora.textContent = 'Cada hora extra de estos días: ' + pesos(Math.round(pr / 8)); } else o.hora.textContent = ''; }
+      total.textContent = jornadas ? '' : 'Total trabajado: ' + pesos(t);
+    };
+    const agregarOtro = (v) => {
+      const n = otros.length + 1;
+      const o = { dias: inp('ss-o-dias-' + n, v && v.dias, 'Días'), precio: inp('ss-o-precio-' + n, v && v.precio, 'Sueldo por día $'), horas: inp('ss-o-horas-' + n, v && v.horas, 'Horas extra'), hora: el('span', { class: 'muted small' }) };
+      o.dias.setAttribute('aria-label', 'Días ' + n); o.precio.setAttribute('aria-label', 'Sueldo por día ' + n); o.horas.setAttribute('aria-label', 'Horas extra ' + n);
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, 'Quitar');
+      o.nodo = el('div', { class: 'card stack ss-o-fila' }, el('div', { class: 'row' }, el('strong', { text: 'Días a otro sueldo' }), el('span', { class: 'spacer' }), quitar),
+        el('div', { class: 'form-grid' }, campo('ss-o-dias-' + n, 'Días', o.dias), campo('ss-o-precio-' + n, 'Sueldo por día ($)', o.precio), campo('ss-o-horas-' + n, 'Horas extra de esos días', o.horas)), o.hora);
+      quitar.addEventListener('click', () => { otros.splice(otros.indexOf(o), 1); o.nodo.remove(); calc(); });
+      [o.dias, o.precio, o.horas].forEach(i => i.addEventListener('input', calc));
+      otros.push(o); listaOtros.appendChild(o.nodo); if (!v) o.dias.focus();
+      calc();
+    };
+    (j.otros || []).forEach(v => agregarOtro(v));
+    const bOtro = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'ss-o-mas' }, '+ Días a otro sueldo');
+    bOtro.addEventListener('click', () => agregarOtro(null));
+    Object.values(f).forEach(i => i.addEventListener('input', calc));
     const zona = el('div', { class: 'stack' });
     const bOk = el('button', { type: 'button', class: 'btn btn-primary', id: 'ss-dias-guardar' }, 'Guardar');
     const m = modal('Días y horas — ' + e.nombre, el('div', { class: 'stack' },
-      el('p', { class: 'muted small', text: 'Semana del domingo ' + ddmm(datos.semana.desde) + ' al sábado ' + ddmm(datos.semana.hasta) + '. Se puede poner medio día (0,5). Horas extra: las que pasan de las 8 horas, sumadas en la semana.' }),
+      el('p', { class: 'muted small', text: 'Semana del domingo ' + ddmm(datos.semana.desde) + ' al sábado ' + ddmm(datos.semana.hasta) + '. Se puede poner medio día (0,5). Si cobra por quincena, poné todos los días de la quincena. Si algunos días cobró otro sueldo, tocá "+ Días a otro sueldo": la hora extra de esos días se calcula con ese sueldo (÷ 8).' }),
       el('div', { class: 'form-grid' },
-        campo('ss-d', jornadas ? 'Días de jornada normal' : 'Días trabajados', f.d),
+        campo('ss-d', jornadas ? 'Días de jornada normal' : 'Días trabajados' + (diario !== null ? ' a ' + pesos(diario) : ''), f.d),
         jornadas ? campo('ss-d4', 'Días de 4 horas', f.d4) : null,
         jornadas ? campo('ss-dr', 'Días de 8 hs con reparto', f.dr) : null,
-        campo('ss-h', 'Horas extra', f.h),
+        campo('ss-h', 'Horas extra' + (diario !== null ? ' de esos días (' + pesos(Math.round(diario / 8)) + ' c/u)' : ''), f.h),
         e.traslado ? campo('ss-dt', 'Traslado pan (' + pesos(e.traslado) + ' c/u)', f.dt) : null),
-      bOk, zona));
+      listaOtros, bOtro, total, bOk, zona));
+    calc();
     bOk.addEventListener('click', conBloqueo(bOk, async () => {
       montar(zona);
       const v = Object.fromEntries(Object.entries(f).map(([k, i]) => [k, leerNum(i.value)]));
       const dias = ['d', 'd4', 'dr', 'dt'].filter(k => k in v);
-      if (dias.some(k => !Number.isFinite(v[k]) || v[k] < 0 || v[k] > 7)) return montar(zona, aviso('error', 'Los días tienen que ser entre 0 y 7.'));
+      if (dias.some(k => !Number.isFinite(v[k]) || v[k] < 0 || v[k] > 31)) return montar(zona, aviso('error', 'Revisá los días.'));
       if (dias.some(k => Math.round(v[k] * 2) !== v[k] * 2)) return montar(zona, aviso('error', 'Los días van enteros o con medio día (0,5).'));
-      if ((v.d || 0) + (v.d4 || 0) + (v.dr || 0) > 7) return montar(zona, aviso('error', 'Son más de 7 días en la semana.'));
       if (!Number.isFinite(v.h) || v.h < 0) return montar(zona, aviso('error', 'Revisá las horas extra.'));
+      const ot = [];
+      for (const o of otros) {
+        const d = n0(o.dias.value), h = n0(o.horas.value), pr = numero(o.precio.value);
+        if (d < 0 || h < 0 || Math.round(d * 2) !== d * 2) return montar(zona, aviso('error', 'Revisá los días y horas de los otros sueldos.'));
+        if (!d && !h) continue;
+        if (!(pr > 0)) return montar(zona, aviso('error', 'Poné el sueldo por día en cada renglón de "otro sueldo".'));
+        ot.push({ dias: d, precio: pr, horas: Math.round(h * 100) / 100 });
+      }
       const campos = { empleado_id: e.empleado_id, semana_desde: sem(), dias: v.d, horas_extra: Math.round(v.h * 100) / 100 };
-      if (jornadas || e.traslado) campos.jornadas = { cuatro_horas: v.d4 || 0, reparto: v.dr || 0, traslado: v.dt || 0 };
+      // 22/12: se manda jornadas siempre (con otros vacío borra los renglones que hubiera).
+      campos.jornadas = { cuatro_horas: v.d4 || 0, reparto: v.dr || 0, traslado: v.dt || 0, otros: ot };
       await enviar('semanal_guardar', campos, zona, (r) => terminar(m, r));
     }, 'Guardando…'));
     f.d.focus();
@@ -195,7 +237,7 @@ export function vistaSemanal(ctx, cont, alCargar) {
         lis: el('select', { class: 'select', id: 'ss-m-lista-' + n, 'aria-label': 'Precio ' + n }, el('option', { value: 'minorista', text: 'Minorista' }), el('option', { value: 'mayorista', text: 'Mayorista' })),
         precio: el('span', { class: 'muted small' }) };
       f.lis.value = lis;
-      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕');
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, 'Quitar');
       f.nodo = el('div', { class: 'row sl-m-fila' }, f.sel, f.cant, f.lis, f.precio, quitar);
       quitar.addEventListener('click', () => { if (filas.length === 1) return; filas.splice(filas.indexOf(f), 1); f.nodo.remove(); calc(); });
       f.sel.addEventListener('change', calc); f.cant.addEventListener('input', calc); f.lis.addEventListener('change', calc);
@@ -251,7 +293,7 @@ export function vistaSemanal(ctx, cont, alCargar) {
         fecha: el('input', { class: 'input', id: 'ss-a-fecha-' + n, type: 'date', value: prev ? prev.fecha.value : fechaDef, max: hoyART(), 'aria-label': 'Fecha ' + n }),
         cta: el('select', { class: 'select', id: 'ss-a-cta-' + n, 'aria-label': 'Cuenta ' + n }, el('option', { value: '', text: '¿De qué cuenta sale?' }), ctas.map(k => el('option', { value: k.cuenta_id, text: k.nombre }))) };
       if (prev) f.cta.value = prev.cta.value; else if (ctas.length === 1) f.cta.value = ctas[0].cuenta_id;
-      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, '✕');
+      const quitar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar' }, 'Quitar');
       f.nodo = el('div', { class: 'row sl-a-fila' }, f.imp, f.fecha, f.cta, quitar);
       quitar.addEventListener('click', () => { if (filas.length === 1) return; filas.splice(filas.indexOf(f), 1); f.nodo.remove(); calc(); });
       f.imp.addEventListener('input', calc);
